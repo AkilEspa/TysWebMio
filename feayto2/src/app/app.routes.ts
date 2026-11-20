@@ -6,6 +6,7 @@ import { LoginComponent, MenuComponent } from './app';
 import { Registro } from './registro/registro';
 import { Usuario } from './services/usuario';
 import { Payments } from './payments/payments';
+import { geo } from './geo/geo';
 
 const authGuard: CanActivateFn = () => {
   const usuario = inject(Usuario);
@@ -31,6 +32,6 @@ export const routes: Routes = [
   { path: 'registro', component: Registro, canActivate: [guestGuard] },
   { path: 'menu', component: MenuComponent, canActivate: [authGuard] },
   { path: 'pagos', component: Payments, canActivate: [authGuard] },
+  { path: 'geo', component: geo, canActivate: [authGuard] },
   { path: '**', redirectTo: 'login' },
-
 ];
