@@ -15,6 +15,7 @@ public class Feature {
     private String id;
 
     private String ideeId;
+    private Boolean ideeVerified;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "municipio_id")

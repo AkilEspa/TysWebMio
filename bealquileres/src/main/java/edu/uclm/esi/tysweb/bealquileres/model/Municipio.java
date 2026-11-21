@@ -3,6 +3,7 @@ package edu.uclm.esi.tysweb.bealquileres.model;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.time.Instant;
 
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
@@ -17,6 +18,8 @@ public class Municipio {
 
     @Column(unique = true, nullable = false)
     private String name;
+
+    private Instant featuresLoadedAt;
 
     @OneToMany(mappedBy = "municipio", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<Feature> features = new ArrayList<>();
@@ -39,6 +42,14 @@ public class Municipio {
 
     public void setName(String name) {
         this.name = name;
+    }
+
+    public boolean hasLoadedFeatures() {
+        return this.featuresLoadedAt != null;
+    }
+
+    public void markFeaturesLoaded(Instant loadedAt) {
+        this.featuresLoadedAt = loadedAt;
     }
 
     public List<Feature> getFeatures() {

@@ -1,0 +1,39 @@
+<section [class.registration]="registration">
+  @if (registration) {
+    <h1>Activar cuenta ciudadana</h1>
+  }
+  @if (access()?.paid) {
+    @if (registration) {
+      <p role="status">Cuota abonada y cuenta activada.</p>
+      <a routerLink="/login">Iniciar sesión</a>
+    } @else {
+      <p role="status">Cuota de alta abonada.</p>
+    }
+  } @else if (registration && !token) {
+    <p class="error" role="alert">Abre el enlace de confirmación que recibiste por correo.</p>
+    <a routerLink="/registro">Solicitar otro enlace</a>
+  } @else if (registration || access()) {
+    <div class="panel">
+      <h2>Cuota de alta</h2>
+      <p>Paga una sola vez {{ (access()?.amountInCents ?? 10000) / 100 | currency:'EUR':'symbol':'1.0-0':'es-ES' }}
+        para activar el servicio de alquiler.</p>
+      <button type="button" (click)="prepare()" [disabled]="busy()">
+        {{ checkout() || message() || error() ? 'Comprobar pago' : 'Continuar al pago' }}
+      </button>
+    </div>
+  } @else if (!busy()) {
+    <button type="button" (click)="loadAccess()">Volver a consultar la cuota</button>
+  }
+
+  <form class="panel" [hidden]="!checkout() || !!access()?.paid" (ngSubmit)="pay()">
+    <h2>Datos de la tarjeta</h2>
+    <div #cardElement class="card-element"></div>
+    <button type="submit" [disabled]="busy() || !cardComplete()">Pagar cuota</button>
+  </form>
+  @if (busy()) { <p role="status">Procesando…</p> }
+  @if (message()) { <p role="status">{{ message() }}</p> }
+  @if (error()) {
+    <p class="error" role="alert">{{ error() }}</p>
+    @if (registration) { <a routerLink="/registro">Solicitar otro enlace</a> · <a routerLink="/login">Ir al inicio de sesión</a> }
+  }
+</section>

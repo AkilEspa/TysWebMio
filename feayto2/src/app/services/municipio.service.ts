@@ -2,26 +2,27 @@ import { inject, Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { environment } from '../../environments/environment';
 
-export interface EstacionRequest {
-  municipio: string;
-  nombre: string;
-  numero: number;
-  capacidad: number;
-}
-
-export interface EstacionMapaRequest {
-  latitud: number;
-  longitud: number;
-  capacidad: number;
+export interface EstadoMunicipio {
+  cargado: boolean;
+  totalPuntos: number;
 }
 
 export interface Feature {
   id: string;
-  nombre: string;
+  nombre: string | null;
   numero: string | null;
-  capacidad: number;
-  latitud: number | null;
-  longitud: number | null;
+  capacidad: number | null;
+  latitud: number;
+  longitud: number;
+  ocupadas?: number | null;
+  reservadas?: number | null;
+}
+
+export interface PaginaPuntos {
+  puntos: Feature[];
+  pagina: number;
+  totalPaginas: number;
+  totalPuntos: number;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -29,22 +30,28 @@ export class MunicipioService {
   private readonly http = inject(HttpClient);
   private readonly urlMunicipios = `${environment.bealquileresUrl}/municipios`;
 
-  setEstacion(request: EstacionRequest) {
-    return this.http.post<void>(`${this.urlMunicipios}/setEstacion`, request, { withCredentials: true });
+  getEstado() {
+    return this.http.get<EstadoMunicipio>(`${this.urlMunicipios}/estado`, { withCredentials: true });
   }
 
-  setEstacionMapa(request: EstacionMapaRequest) {
-    return this.http.post<Feature>(
-      `${this.urlMunicipios}/setEstacionMapa`,
-      request,
-      { withCredentials: true },
-    );
+  cargarMunicipio() {
+    return this.http.post<EstadoMunicipio>(`${this.urlMunicipios}/load`, null, { withCredentials: true });
   }
 
-  getEstaciones(municipio: string) {
-    return this.http.get<Feature[]>(
-      `${this.urlMunicipios}/getEstaciones/${encodeURIComponent(municipio)}`,
-      { withCredentials: true },
-    );
+  getPuntos(q: string, page: number) {
+    return this.http.get<PaginaPuntos>(`${this.urlMunicipios}/puntos`, {
+      withCredentials: true,
+      params: { q, page, size: 30 },
+    });
+  }
+
+  setEstacion(puntoId: string, capacidad: number) {
+    return this.http.post<Feature>(`${this.urlMunicipios}/estaciones`, { puntoId, capacidad }, {
+      withCredentials: true,
+    });
+  }
+
+  getEstaciones() {
+    return this.http.get<Feature[]>(`${this.urlMunicipios}/estaciones`, { withCredentials: true });
   }
 }

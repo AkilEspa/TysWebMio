@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, inject } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import {
   AbstractControl,
   FormBuilder,
@@ -8,7 +8,7 @@ import {
   ValidationErrors,
   Validators,
 } from '@angular/forms';
-import { finalize } from 'rxjs';
+import { TimeoutError, finalize, timeout } from 'rxjs';
 import { Usuario } from '../services/usuario';
 
 @Component({
@@ -26,9 +26,6 @@ export class RegistroComponent {
     nombre: ['', Validators.required],
     apellidos: ['', Validators.required],
     email: ['', [Validators.required, Validators.email]],
-    municipio: ['', Validators.required],
-    latitud: [0, [Validators.required, Validators.min(-90), Validators.max(90)]],
-    longitud: [0, [Validators.required, Validators.min(-180), Validators.max(180)]],
     password: ['', [
       Validators.required,
       Validators.pattern(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/),
@@ -36,9 +33,9 @@ export class RegistroComponent {
     confirmPassword: ['', Validators.required],
   }, { validators: this.passwordMatchValidator });
 
-  isSubmitting = false;
-  successMessage = '';
-  errorMessage = '';
+  readonly isSubmitting = signal(false);
+  readonly successMessage = signal('');
+  readonly errorMessage = signal('');
 
   passwordMatchValidator(control: AbstractControl): ValidationErrors | null {
     const password = control.get('password')?.value;
@@ -49,28 +46,28 @@ export class RegistroComponent {
   }
 
   onSubmit(): void {
-    if (this.isSubmitting) return;
+    if (this.isSubmitting()) return;
     if (this.form.invalid) {
       this.form.markAllAsTouched();
       return;
     }
 
     const value = this.form.getRawValue();
-    this.isSubmitting = true;
-    this.errorMessage = '';
-    this.successMessage = '';
+    this.isSubmitting.set(true);
+    this.errorMessage.set('');
+    this.successMessage.set('');
     this.usuario.register(value)
-      .pipe(finalize(() => this.isSubmitting = false))
+      .pipe(timeout(30_000), finalize(() => this.isSubmitting.set(false)))
       .subscribe({
         next: () => {
-          this.successMessage = 'Cuenta creada. Te hemos enviado un enlace para confirmar tu correo.';
-          this.form.reset({ latitud: 0, longitud: 0 });
+          this.successMessage.set('Revisa tu correo. Abre el enlace para abonar la cuota y activar tu cuenta.');
+          this.form.reset();
         },
-        error: (error: HttpErrorResponse) => {
-          this.errorMessage = typeof error.error === 'string'
-            ? error.error
-            : error.error?.message ?? error.error?.detail
-              ?? 'No se pudo completar el registro. Comprueba tus datos e inténtalo de nuevo.';
+        error: (error: unknown) => {
+          const message = error instanceof HttpErrorResponse ? error.error?.message ?? error.error?.detail : undefined;
+          this.errorMessage.set(error instanceof TimeoutError
+            ? 'El registro tarda demasiado. Comprueba si te ha llegado el correo antes de volver a intentarlo.'
+            : message ?? 'No se pudo completar el registro. Comprueba tus datos e inténtalo de nuevo.');
         },
       });
   }

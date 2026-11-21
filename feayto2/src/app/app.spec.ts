@@ -8,11 +8,12 @@ import { App, LoginComponent } from './app';
 import { routes } from './app.routes';
 import { Usuario, SessionUser } from './services/usuario';
 import { VehiculoService } from './services/vehiculo.service';
-import { SimuladorService } from './services/simulador.service';
 import { MunicipioService } from './services/municipio.service';
+import { PaymentService } from './services/payments';
 
 describe('App authentication routes', () => {
   let session: BehaviorSubject<SessionUser | null>;
+  let municipalityLoaded: boolean;
   let usuario: {
     autoLogin: ReturnType<typeof vi.fn>;
     session$: BehaviorSubject<SessionUser | null>;
@@ -25,6 +26,7 @@ describe('App authentication routes', () => {
   };
 
   beforeEach(async () => {
+    municipalityLoaded = false;
     session = new BehaviorSubject<SessionUser | null>(null);
     usuario = {
       autoLogin: vi.fn(() => of(session.value)),
@@ -50,25 +52,20 @@ describe('App authentication routes', () => {
           provide: VehiculoService,
           useValue: {
             getVehiculos: () => of([]),
+            getFlota: () => of([]),
             createVehicles: () => of(undefined),
-            asignarVehiculos: () => of(undefined),
           },
         },
         {
-          provide: SimuladorService,
-          useValue: {
-            getCities: () => of([]),
-            getVehiculos: () => of([]),
-            getRuta: () => of([]),
-            simulacionAleatoria: () => of(undefined),
-            generateBicycle: () => of({}),
-          },
+          provide: PaymentService,
+          useValue: { price: () => of({ unitPriceInCents: 120000 }), current: () => of(null) },
         },
         {
           provide: MunicipioService,
           useValue: {
+            getEstado: () => of({ cargado: municipalityLoaded, totalPuntos: municipalityLoaded ? 1 : 0 }),
+            getPuntos: () => of({ puntos: [], pagina: 0, totalPaginas: 0, totalPuntos: 0 }),
             setEstacion: () => of(undefined),
-            setEstacionMapa: () => of(undefined),
             getEstaciones: () => of([]),
           },
         },
@@ -109,12 +106,33 @@ describe('App authentication routes', () => {
     expect(fixture.nativeElement.querySelector('.welcome-message')?.textContent).toContain('Hola, María');
     expect(fixture.nativeElement.querySelector('.portal-options')).toBeTruthy();
 
+    const municipalButton = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.portal-options button'),
+    ).find((button) => button.textContent?.includes('Cargar municipio'));
+    municipalButton?.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-ubicar-estacion button')?.textContent)
+      .toContain('Cargar municipio');
+
+    municipalityLoaded = true;
     const stationsButton = Array.from(
       (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.portal-options button'),
-    ).find((button) => button.textContent?.includes('Gestionar estación'));
+    ).find((button) => button.textContent?.includes('Ubicar estación'));
     stationsButton?.click();
     fixture.detectChanges();
+    const existingButton = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('app-ubicar-estacion button'),
+    ).find((button) => button.textContent?.includes('Ver estaciones existentes'));
+    existingButton?.click();
+    fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('app-ubicar-estaciones')).toBeTruthy();
+
+    const fleetButton = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.portal-options button'),
+    ).find((button) => button.textContent?.includes('Gestionar vehículos'));
+    fleetButton?.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-gestionar-vehiculos')).toBeTruthy();
 
     const purchaseButton = Array.from(
       (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.portal-options button'),

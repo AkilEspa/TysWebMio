@@ -6,23 +6,33 @@ export interface AvailableVehicle {
   id: number;
   matricula: string;
   bateria: number;
-  municipio: string;
+}
+
+export interface Position {
+  latitud: number;
+  longitud: number;
+}
+
+export interface StationAvailability {
+  estacion: { id: string; nombre: string | null; numero: string | null; municipio: string } | null;
+  bicicletas: AvailableVehicle[];
 }
 
 export interface Rental {
   id: number;
   vehicleId: number;
   matricula: string;
-  horas: number;
-  importeCentimos: number;
   horaInicio: string;
-  horaFin: string;
+  horaFin: string | null;
+  state: 'START_PENDING' | 'IN_PROGRESS' | 'ENDED';
+  origen: string | null;
+  destino: string | null;
 }
 
-export interface CreateRentalRequest {
+export interface CreateRentalRequest extends Position {
+  requestId: string;
   vehicleId: number;
-  hours: number;
-  paymentIntentId: string;
+  estacionId: string;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -30,9 +40,10 @@ export class RentalsService {
   private readonly http = inject(HttpClient);
   private readonly apiUrl = `${environment.bealquileresUrl}/alquileres`;
 
-  getAvailableVehicles() {
-    return this.http.get<AvailableVehicle[]>(`${this.apiUrl}/disponibles`, {
+  getAvailableVehicles({ latitud, longitud }: Position) {
+    return this.http.get<StationAvailability>(`${this.apiUrl}/disponibles`, {
       withCredentials: true,
+      params: { latitud, longitud },
     });
   }
 

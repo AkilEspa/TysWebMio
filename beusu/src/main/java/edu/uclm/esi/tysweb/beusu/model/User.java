@@ -6,8 +6,9 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
-import edu.uclm.esi.tysweb.beusu.dto.RegistroRequest;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Column;
 
@@ -24,16 +25,16 @@ public class User {
 
         @Column(unique = true, nullable = false)
         private String email;
-        @Column(nullable = false)
         private String municipio;
-        @Column(nullable = false)
         private Double latitud;
-        @Column(nullable = false)
         private Double longitud;
+        @Enumerated(EnumType.STRING)
+        @Column(name = "account_role", length = 16)
+        private AccountRole role;
         @Column(nullable = false)
         private String password;
         
-        @Column(length=36, nullable = false, unique = true)
+        @Column(length=36, unique = true)
         private String tokenCreacion;
         @Column (nullable = false)
         private LocalDateTime horaCreacion;
@@ -46,30 +47,17 @@ public class User {
         @Column(length = 36, unique = true)
         private String sessionToken;
         private LocalDateTime horaSessionToken;
+        @Column(length = 64, unique = true)
+        private String passwordResetTokenHash;
+        private LocalDateTime passwordResetExpiresAt;
+        @Column(unique = true)
+        private String rentalAccessPaymentId;
+        private LocalDateTime rentalAccessPaidAt;
+
         public  User(){
             this.id = java.util.UUID.randomUUID().toString();  
             this.tokenCreacion = java.util.UUID.randomUUID().toString();
             this.horaCreacion = LocalDateTime.now(); 
-        }
-
-       /* public User(String nombre, String apellidos, String email, String municipio, String latitud, String longitud, String password) {
-            this.nombre = nombre;
-            this.apellidos = apellidos;
-            this.email = email;
-            this.municipio = municipio;
-            this.latitud = latitud;
-            this.longitud = longitud;
-            this.password = password;
-        } */
-        public User(RegistroRequest body) {
-            this();
-            this.nombre = body.nombre();
-            this.apellidos = body.apellidos();
-            this.email = body.email();
-            this.municipio = body.municipio();
-            this.latitud = body.latitud();
-            this.longitud = body.longitud();
-            this.setPassword(body.password());
         }
 
     public String getNombre() {
@@ -127,6 +115,7 @@ public class User {
     public void setPassword(String password) {
         this.password = new BCryptPasswordEncoder().encode(password);
     }
+    @JsonIgnore
     public String getTokenCreacion() {
         return tokenCreacion;
     }
@@ -180,14 +169,64 @@ public class User {
     public Boolean getActivo() {
         return this.horaConfirmacion != null;
     }
-    public void actualizarDatos(RegistroRequest body) {
-        this.nombre = body.nombre();
-        this.apellidos = body.apellidos();
-        this.municipio = body.municipio();
-        this.latitud = body.latitud();
-        this.longitud = body.longitud();
-        this.setPassword(body.password());
+    public AccountRole getRole() {
+        return role == null ? AccountRole.MUNICIPAL : role;
+    }
+
+    public String getId() {
+        return id;
+    }
+
+    @JsonIgnore
+    public String getRentalAccessPaymentId() {
+        return rentalAccessPaymentId;
+    }
+
+    public void setRentalAccessPaymentId(String paymentId) {
+        this.rentalAccessPaymentId = paymentId;
+    }
+
+    public boolean hasPaidRentalAccess() {
+        return rentalAccessPaidAt != null;
+    }
+
+    public void confirmRentalAccess(LocalDateTime paidAt) {
+        this.rentalAccessPaidAt = paidAt;
+    }
+
+    public void restartRegistration(
+            String nombre, String apellidos, String email, String password, AccountRole role,
+            String municipio, Double latitud, Double longitud) {
+        this.nombre = nombre;
+        this.apellidos = apellidos;
+        this.email = email;
+        this.role = role;
+        this.municipio = municipio;
+        this.latitud = latitud;
+        this.longitud = longitud;
+        this.setPassword(password);
         this.tokenCreacion = java.util.UUID.randomUUID().toString();
         this.horaCreacion = LocalDateTime.now();
+    }
+
+    public void preparePasswordReset(String tokenHash, LocalDateTime expiresAt) {
+        this.passwordResetTokenHash = tokenHash;
+        this.passwordResetExpiresAt = expiresAt;
+    }
+
+    public boolean canResetPassword(LocalDateTime now) {
+        return this.getActivo() && passwordResetExpiresAt != null && passwordResetExpiresAt.isAfter(now);
+    }
+
+    public void completePasswordReset(String password) {
+        this.setPassword(password);
+        this.preparePasswordReset(null, null);
+        this.clearSession();
+        this.horaUltimaVerificacion2FA = null;
+    }
+
+    public void clearSession() {
+        this.sessionToken = null;
+        this.horaSessionToken = null;
     }
 }

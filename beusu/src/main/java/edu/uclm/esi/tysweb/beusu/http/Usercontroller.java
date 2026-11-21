@@ -1,10 +1,11 @@
 package edu.uclm.esi.tysweb.beusu.http;
 
+import java.net.URI;
 import java.time.Duration;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpStatus;
@@ -24,9 +25,15 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import jakarta.validation.Valid;
 import edu.uclm.esi.tysweb.beusu.dto.LoginRequest;
+import edu.uclm.esi.tysweb.beusu.dto.CitizenRegistrationRequest;
 import edu.uclm.esi.tysweb.beusu.dto.LoginResponse;
 import edu.uclm.esi.tysweb.beusu.dto.RegistroRequest;
 import edu.uclm.esi.tysweb.beusu.dto.SessionResponse;
+import edu.uclm.esi.tysweb.beusu.dto.PasswordRecoveryRequest;
+import edu.uclm.esi.tysweb.beusu.dto.PasswordResetRequest;
+import edu.uclm.esi.tysweb.beusu.model.AccountRole;
+import edu.uclm.esi.tysweb.beusu.service.AccountLinks;
+import edu.uclm.esi.tysweb.beusu.service.PasswordRecoveryService;
 import edu.uclm.esi.tysweb.beusu.service.UsersService;
 
 @RestController 
@@ -38,8 +45,15 @@ import edu.uclm.esi.tysweb.beusu.service.UsersService;
         },
         allowCredentials = "true")
 public class Usercontroller {
-    @Autowired 
-    private UsersService usersService;
+    private final UsersService usersService;
+    private final AccountLinks accountLinks;
+    private final PasswordRecoveryService passwordRecovery;
+
+    public Usercontroller(UsersService usersService, AccountLinks accountLinks, PasswordRecoveryService passwordRecovery) {
+        this.usersService = usersService;
+        this.accountLinks = accountLinks;
+        this.passwordRecovery = passwordRecovery;
+    }
 
     @Value("${app.session.caducidad.minutos:1440}")
     private long minutosCaducidadSesion;
@@ -52,25 +66,68 @@ public class Usercontroller {
         this.usersService.registerMunicipio(body);
     }
 
+    @PutMapping("/registerCitizen")
+    public void registerCitizen(@Valid @RequestBody CitizenRegistrationRequest body) {
+        this.usersService.registerCitizen(body);
+    }
+
     @GetMapping("/confirmar")
     public String confirmarCuenta(@RequestParam String token) {
-        this.usersService.confirmarCuenta(token);
+        if (this.usersService.confirmarCuenta(token).paymentRequired()) {
+            throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED,
+                    "Abre el enlace del correo para pagar la cuota y activar tu cuenta.");
+        }
         return "Cuenta confirmada";
     }
 
+    @GetMapping("/confirmar-cuenta")
+    public ResponseEntity<Void> confirmByEmail(@RequestParam String token) {
+        var confirmation = this.usersService.confirmarCuenta(token);
+        return this.redirect(confirmation.paymentRequired()
+                ? this.accountLinks.citizenCheckout(token) : this.accountLinks.confirmedLogin(confirmation.role()));
+    }
+
+    @PostMapping("/solicitar-contrasena")
+    public ResponseEntity<Void> requestPasswordRecovery(@Valid @RequestBody PasswordRecoveryRequest body) {
+        this.passwordRecovery.requestReset(body.email());
+        return ResponseEntity.accepted().build();
+    }
+
+    @GetMapping("/recuperar-contrasena")
+    public ResponseEntity<Void> recoverPassword(
+            @RequestParam(required = false) String token, @RequestParam(defaultValue = "MUNICIPAL") AccountRole portal) {
+        return this.redirect(this.passwordRecovery.redirectToForm(token, portal));
+    }
+
+    @PostMapping("/restablecer-contrasena")
+    public ResponseEntity<Void> resetPassword(@Valid @RequestBody PasswordResetRequest body) {
+        this.passwordRecovery.resetPassword(body);
+        return ResponseEntity.noContent().build();
+    }
+
+    private ResponseEntity<Void> redirect(URI location) {
+        return ResponseEntity.status(HttpStatus.SEE_OTHER)
+                .location(location)
+                .cacheControl(CacheControl.noStore())
+                .header("Referrer-Policy", "no-referrer")
+                .build();
+    }
+
     @PostMapping("/login")
-    public LoginResponse login(@Valid @RequestBody LoginRequest credenciales, HttpServletResponse response) {
-        return this.setSessionCookie(this.usersService.login(credenciales.email(), credenciales.password()), response);
+    public LoginResponse login(@Valid @RequestBody LoginRequest credenciales, @RequestParam(required = false) AccountRole portal,
+            HttpServletResponse response) {
+        return this.setSessionCookie(this.usersService.login(credenciales.email(), credenciales.password(), portal), response);
     }
 
     @PostMapping("/activate2FA")
-    public String activate2FA(@Valid @RequestBody LoginRequest body) {
-        return this.usersService.activar2FA(body.email(), body.password());
+    public String activate2FA(@Valid @RequestBody LoginRequest body, @RequestParam(required = false) AccountRole portal) {
+        return this.usersService.activar2FA(body.email(), body.password(), portal);
     }
 
     @PostMapping("/verify2FACode")
-    public LoginResponse verify2FACode(@Valid @RequestBody LoginRequest body, HttpServletResponse response) {
-        return this.setSessionCookie(this.usersService.confirm2faCode(body), response);
+    public LoginResponse verify2FACode(@Valid @RequestBody LoginRequest body, @RequestParam(required = false) AccountRole portal,
+            HttpServletResponse response) {
+        return this.setSessionCookie(this.usersService.confirm2faCode(body, portal), response);
     }
 
     @GetMapping("/validateSession")

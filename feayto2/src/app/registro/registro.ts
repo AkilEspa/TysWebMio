@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, inject } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import {
   AbstractControl,
   FormBuilder,
@@ -9,7 +9,7 @@ import {
   ValidationErrors,
   Validators,
 } from '@angular/forms';
-import { finalize } from 'rxjs';
+import { TimeoutError, finalize, timeout } from 'rxjs';
 import { Usuario } from '../services/usuario';
 
 @Component({
@@ -24,9 +24,9 @@ export class Registro {
   private readonly usuarioService = inject(Usuario);
 
   registroForm: FormGroup;
-  successMessage = '';
-  errorMessage = '';
-  isSubmitting = false;
+  readonly successMessage = signal('');
+  readonly errorMessage = signal('');
+  readonly isSubmitting = signal(false);
 
   constructor() {
     this.registroForm = this.fb.group({
@@ -63,7 +63,7 @@ export class Registro {
   }
 
   onSubmit(): void {
-    if (this.isSubmitting) {
+    if (this.isSubmitting()) {
       return;
     }
 
@@ -78,25 +78,24 @@ export class Registro {
       longitud: Number(this.registroForm.value.longitud),
     };
 
-    this.isSubmitting = true;
-    this.errorMessage = '';
+    this.isSubmitting.set(true);
+    this.errorMessage.set('');
+    this.successMessage.set('');
 
     this.usuarioService.register(formValue)
-      .pipe(finalize(() => this.isSubmitting = false))
+      .pipe(timeout(45_000), finalize(() => this.isSubmitting.set(false)))
       .subscribe({
         next: () => {
-          this.successMessage =
-            '¡Registro completado! Hemos enviado un enlace a tu correo para confirmar la cuenta.';
-          this.errorMessage = '';
+          this.successMessage.set('Registro enviado. Abre el enlace de confirmación que te hemos enviado por correo.');
+          this.errorMessage.set('');
           this.registroForm.reset({ latitud: 0, longitud: 0 });
         },
-        error: (err: HttpErrorResponse) => {
-          this.errorMessage = typeof err.error === 'string'
-            ? err.error
-            : err.error?.message
-              ?? err.error?.detail
-              ?? 'No se pudo completar el registro. Comprueba el servicio y vuelve a intentarlo.';
-          this.successMessage = '';
+        error: (err: unknown) => {
+          const message = err instanceof HttpErrorResponse ? err.error?.message ?? err.error?.detail : undefined;
+          this.errorMessage.set(err instanceof TimeoutError
+            ? 'El registro tarda demasiado. Comprueba si te ha llegado el correo antes de volver a intentarlo.'
+            : message ?? 'No se pudo completar el registro. Comprueba el servicio y vuelve a intentarlo.');
+          this.successMessage.set('');
         },
       });
   }

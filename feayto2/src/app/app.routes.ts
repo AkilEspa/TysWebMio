@@ -5,6 +5,7 @@ import { map } from 'rxjs';
 import { LoginComponent, MenuComponent } from './app';
 import { Registro } from './registro/registro';
 import { Usuario } from './services/usuario';
+import { PasswordRecoveryComponent } from './password-recovery/password-recovery';
 import { Payments } from './payments/payments';
 import { geo } from './geo/geo';
 
@@ -28,6 +29,8 @@ const guestGuard: CanActivateFn = () => {
 
 export const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'login' },
+  { path: 'recuperar-contrasena', component: PasswordRecoveryComponent },
+  { path: 'nueva-contrasena', component: PasswordRecoveryComponent, data: { reset: true } },
   { path: 'login', component: LoginComponent, canActivate: [guestGuard] },
   { path: 'registro', component: Registro, canActivate: [guestGuard] },
   { path: 'menu', component: MenuComponent, canActivate: [authGuard] },

@@ -1,125 +1,76 @@
 package edu.uclm.esi.tysweb.beusu.http;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.CrossOrigin;
-import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.bind.annotation.PostMapping;
-import edu.uclm.esi.tysweb.beusu.service.PaymentService;
-import edu.uclm.esi.tysweb.beusu.service.UsersService;
-import edu.uclm.esi.tysweb.beusu.dto.SessionResponse;
-import com.stripe.model.PaymentIntent;
 import org.springframework.web.server.ResponseStatusException;
 
-record RentalPaymentRequest(Long vehicleId, Integer hours) {}
-record RentalPaymentVerificationRequest(String paymentIntentId, Long vehicleId, Integer hours) {}
-record RentalPaymentIntentResponse(String clientSecret, String paymentIntentId, long amountInCents) {}
-record RentalPaymentVerificationResponse(boolean valid, String customerEmail, long amountInCents) {}
-record PurchasePaymentRequest(Integer quantity) {}
-record PurchasePaymentVerificationRequest(String paymentIntentId, Integer quantity) {}
-record PurchasePaymentIntentResponse(String clientSecret, String paymentIntentId, long amountInCents) {}
-record PurchasePaymentVerificationResponse(
-        boolean valid, String customerEmail, String municipality, long amountInCents) {}
+import edu.uclm.esi.tysweb.beusu.dto.SessionResponse;
+import edu.uclm.esi.tysweb.beusu.model.AccountRole;
+import edu.uclm.esi.tysweb.beusu.service.RentalAccessService;
+import edu.uclm.esi.tysweb.beusu.service.RentalAccessService.Access;
+import edu.uclm.esi.tysweb.beusu.service.UsersService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 @RestController
-@RequestMapping("/payments")
-@CrossOrigin(
-        origins = {
-                "${app.frontend.url:http://localhost:4200}",
-                "${app.frontend.secondary-url:http://localhost:4201}"
-        },
-        allowCredentials = "true")
+@RequestMapping("/payments/alta")
+@CrossOrigin(origins = { "${app.frontend.url:http://localhost:4200}",
+        "${app.frontend.secondary-url:http://localhost:4201}" }, allowCredentials = "true")
 public class PagoController {
-    private final PaymentService paymentService;
+    public record RegistrationPayment(@NotBlank @Size(max = 36) String token) {}
+    private final RentalAccessService access;
+    private final UsersService users;
 
-    @Autowired
-    private UsersService usersService;
-
-    public PagoController(PaymentService paymentService) {
-        this.paymentService = paymentService;
+    public PagoController(RentalAccessService access, UsersService users) {
+        this.access = access;
+        this.users = users;
     }
 
-    @PostMapping("/purchase-intent")
-    public ResponseEntity<PurchasePaymentIntentResponse> purchaseIntent(
-            @RequestBody PurchasePaymentRequest request,
-            @CookieValue(name = "sessionToken", required = false) String cookieToken,
-            @RequestHeader(name = "X-Session-Token", required = false) String headerToken) {
-        SessionResponse user = this.authenticatedUser(cookieToken, headerToken);
-        PaymentIntent intent = this.paymentService.createPurchasePaymentIntent(
-                request.quantity(), user.email(), user.municipio());
-        return ResponseEntity.ok(new PurchasePaymentIntentResponse(
-                intent.getClientSecret(), intent.getId(), intent.getAmount()));
+    @GetMapping
+    public Access status(@CookieValue(name = "sessionToken", required = false) String cookie,
+            @RequestHeader(name = "X-Session-Token", required = false) String header) {
+        return RentalAccessService.status(this.citizen(cookie, header).rentalAccessPaid());
     }
 
-    @PostMapping("/verify-purchase")
-    public ResponseEntity<PurchasePaymentVerificationResponse> verifyPurchasePayment(
-            @RequestBody PurchasePaymentVerificationRequest request,
-            @CookieValue(name = "sessionToken", required = false) String cookieToken,
-            @RequestHeader(name = "X-Session-Token", required = false) String headerToken) {
-        SessionResponse user = this.authenticatedUser(cookieToken, headerToken);
-        boolean valid = this.paymentService.verifyPurchasePayment(
-                request.paymentIntentId(), request.quantity(), user.email(), user.municipio());
-        long amountInCents = valid ? this.paymentService.purchaseAmountInCents(request.quantity()) : 0;
-        return ResponseEntity.ok(new PurchasePaymentVerificationResponse(
-                valid, user.email(), user.municipio(), amountInCents));
+    @PostMapping("/intento")
+    public Access prepare(@CookieValue(name = "sessionToken", required = false) String cookie,
+            @RequestHeader(name = "X-Session-Token", required = false) String header) {
+        return this.access.prepare(this.citizen(cookie, header).email());
     }
 
-    @PostMapping("/refund-purchase")
-    public ResponseEntity<Void> refundPurchasePayment(
-            @RequestBody PurchasePaymentVerificationRequest request,
-            @CookieValue(name = "sessionToken", required = false) String cookieToken,
-            @RequestHeader(name = "X-Session-Token", required = false) String headerToken) {
-        SessionResponse user = this.authenticatedUser(cookieToken, headerToken);
-        this.paymentService.refundPurchasePayment(
-                request.paymentIntentId(), request.quantity(), user.email(), user.municipio());
-        return ResponseEntity.noContent().build();
+    @PostMapping("/confirmar")
+    public Access confirm(@CookieValue(name = "sessionToken", required = false) String cookie,
+            @RequestHeader(name = "X-Session-Token", required = false) String header) {
+        return this.access.confirm(this.citizen(cookie, header).email());
     }
 
-    @PostMapping("/rental-intent")
-    public ResponseEntity<RentalPaymentIntentResponse> rentalIntent(
-            @RequestBody RentalPaymentRequest request,
-            @CookieValue(name = "sessionToken", required = false) String cookieToken,
-            @RequestHeader(name = "X-Session-Token", required = false) String headerToken) {
-        SessionResponse user = this.authenticatedUser(cookieToken, headerToken);
-        PaymentIntent intent = this.paymentService.createRentalPaymentIntent(
-                request.vehicleId(), request.hours(), user.email());
-        return ResponseEntity.ok(new RentalPaymentIntentResponse(
-                intent.getClientSecret(), intent.getId(), intent.getAmount()));
+    @PostMapping("/registro/intento")
+    public Access prepareRegistration(@Valid @RequestBody RegistrationPayment request) {
+        return this.access.prepareRegistration(request.token());
     }
 
-    @PostMapping("/verify-rental")
-    public ResponseEntity<RentalPaymentVerificationResponse> verifyRentalPayment(
-            @RequestBody RentalPaymentVerificationRequest request,
-            @CookieValue(name = "sessionToken", required = false) String cookieToken,
-            @RequestHeader(name = "X-Session-Token", required = false) String headerToken) {
-        SessionResponse user = this.authenticatedUser(cookieToken, headerToken);
-        boolean valid = this.paymentService.verifyRentalPayment(
-                request.paymentIntentId(), request.vehicleId(), request.hours(), user.email());
-        long amountInCents = valid ? this.paymentService.rentalAmountInCents(request.hours()) : 0;
-        return ResponseEntity.ok(new RentalPaymentVerificationResponse(valid, user.email(), amountInCents));
+    @PostMapping("/registro/confirmar")
+    public Access confirmRegistration(@Valid @RequestBody RegistrationPayment request) {
+        return this.access.confirmRegistration(request.token());
     }
 
-    @PostMapping("/refund-rental")
-    public ResponseEntity<Void> refundRentalPayment(
-            @RequestBody RentalPaymentVerificationRequest request,
-            @CookieValue(name = "sessionToken", required = false) String cookieToken,
-            @RequestHeader(name = "X-Session-Token", required = false) String headerToken) {
-        SessionResponse user = this.authenticatedUser(cookieToken, headerToken);
-        this.paymentService.refundRentalPayment(
-                request.paymentIntentId(), request.vehicleId(), request.hours(), user.email());
-        return ResponseEntity.noContent().build();
-    }
-
-    private SessionResponse authenticatedUser(String cookieToken, String headerToken) {
-        String token = headerToken != null ? headerToken : cookieToken;
+    private SessionResponse citizen(String cookie, String header) {
+        String token = header == null || header.isBlank() ? cookie : header;
         if (token == null || token.isBlank()) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Inicia sesión para continuar.");
         }
-        return this.usersService.validateSession(token);
+        SessionResponse user = this.users.validateSession(token);
+        if (user.role() != AccountRole.CITIZEN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "La cuota de alta corresponde a cuentas ciudadanas.");
+        }
+        return user;
     }
 }

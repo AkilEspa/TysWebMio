@@ -63,7 +63,7 @@ public class SimuladorController {
 
     @GetMapping("/getRuta/{city}")
     public List<PuntoRutaDto> getRuta(@PathVariable @Parameter(description = "Nombre de la ciudad") String city,
-             @RequestParam @Parameter(description = "Matrícula del vehículo") Integer matricula) {
+             @RequestParam @Parameter(description = "Matrícula del vehículo") long matricula) {
         return this.service.getRuta(city, matricula);
     }
 }

@@ -2,36 +2,49 @@ import { HttpClient } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { environment } from '../../environments/environment';
 
-export interface PurchaseIntentResponse {
-  clientSecret: string;
-  paymentIntentId: string;
+export interface Purchase {
+  id: string;
+  state: 'RESERVED' | 'CAPTURING' | 'COMPLETED' | 'EXPIRED';
+  quantity: number;
+  unitPriceInCents: number;
   amountInCents: number;
+  expiresAt: string;
+  municipio: string;
+  vehicles: { id: number; matricula: string }[];
 }
 
-export interface PurchasedVehicle {
-  id: number;
-  matricula: string;
-  municipio: string;
+export interface PaymentForm {
+  clientSecret: string | null;
+  authorized: boolean;
 }
 
 @Injectable({ providedIn: 'root' })
 export class PaymentService {
   private readonly http = inject(HttpClient);
-  private readonly apiUrl = `${environment.beusuUrl}/payments`;
+  private readonly url = `${environment.bealquileresUrl}/vehiculos`;
+  private readonly options = { withCredentials: true };
 
-  createPurchaseIntent(quantity: number) {
-    return this.http.post<PurchaseIntentResponse>(
-      `${this.apiUrl}/purchase-intent`,
-      { quantity },
-      { withCredentials: true },
-    );
+  price() {
+    return this.http.get<{ unitPriceInCents: number }>(`${this.url}/precio`, this.options);
   }
 
-  completePurchase(quantity: number, paymentIntentId: string) {
-    return this.http.post<PurchasedVehicle[]>(
-      `${environment.bealquileresUrl}/vehiculos/comprar`,
-      { quantity, paymentIntentId },
-      { withCredentials: true },
-    );
+  current() {
+    return this.http.get<Purchase | null>(`${this.url}/reservas/actual`, this.options);
+  }
+
+  reserve(quantity: number) {
+    return this.http.post<Purchase>(`${this.url}/reservas`, { quantity }, this.options);
+  }
+
+  prepare(id: string) {
+    return this.http.post<PaymentForm>(`${this.url}/reservas/${encodeURIComponent(id)}/pago`, null, this.options);
+  }
+
+  complete(id: string) {
+    return this.http.post<Purchase>(`${this.url}/reservas/${encodeURIComponent(id)}/confirmar`, null, this.options);
+  }
+
+  cancel(id: string) {
+    return this.http.post<void>(`${this.url}/reservas/${encodeURIComponent(id)}/cancelar`, null, this.options);
   }
 }

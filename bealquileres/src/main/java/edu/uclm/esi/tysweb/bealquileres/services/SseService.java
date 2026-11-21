@@ -35,7 +35,7 @@ public class SseService {
                         SseEmitter.event()
                                 .name(eventName)
                                 .data(data));
-            } catch (IOException e) {
+            } catch (IOException | IllegalStateException e) {
                 remove(key, emitter);
             }
         }

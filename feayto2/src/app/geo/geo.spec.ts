@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Geo } from './geo';
+import { geo as Geo } from './geo';
 
 describe('Geo', () => {
   let component: Geo;

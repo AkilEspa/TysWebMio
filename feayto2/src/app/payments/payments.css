@@ -31,6 +31,15 @@
   opacity: .65;
 }
 
+.payment button.secondary {
+  background: #e8eff7;
+  color: #21426b;
+}
+
+.payment form button {
+  margin-top: .75rem;
+}
+
 .unit-price,
 .total {
   margin: 0;

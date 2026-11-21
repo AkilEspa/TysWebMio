@@ -1,16 +1,16 @@
 package edu.uclm.esi.tysweb.bealquileres.http;
 
+import java.math.BigDecimal;
 import java.util.List;
 
-
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -18,56 +18,61 @@ import edu.uclm.esi.tysweb.bealquileres.dto.VehiculoDto;
 import edu.uclm.esi.tysweb.bealquileres.services.VehiculoService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 @RestController
 @RequestMapping("/api/vehiculos")
-@Tag(
-    name = "Vehículos",
-    description = "Operaciones relacionadas con la gestión de vehículos"
-)
+@Tag(name = "Vehículos", description = "Inventario de bicicletas")
 public class VehiculoController {
 
-    public record PurchaseVehiclesRequest(
-            @NotNull @Min(1) @Max(100) Integer quantity,
-            @NotBlank String paymentIntentId) {}
+    public record UbicacionRequest(@NotBlank @Size(max = 36) String estacionId,
+            @NotEmpty List<@NotNull @DecimalMin("1") @DecimalMax("9223372036854775807")
+                    @Digits(integer = 19, fraction = 0) BigDecimal> vehiculoIds) {}
 
-    @Autowired 
-    private VehiculoService service;
+    public record EstadoRequest(@NotNull Boolean activo, @Size(max = 500) String observacion) {}
+
+    private final VehiculoService service;
+
+    public VehiculoController(VehiculoService service) {
+        this.service = service;
+    }
 
     @PostMapping("/createVehicles")
-    public void createVehicles(@RequestBody Integer numberOfVehicles) {
-        if (numberOfVehicles>1000) 
-            throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE, "Demasiados vehículos. Se admiten hasta 5");
-
-        this.service.createVehicles(numberOfVehicles);
+    public void createVehicles(@RequestBody int quantity) {
+        if (quantity < 1 || quantity > 1000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selecciona entre 1 y 1000 bicicletas.");
+        }
+        this.service.createVehicles(quantity);
     }
 
     @GetMapping("/getVehiculos")
-    private List<VehiculoDto> getVehiculos() {
-        return this.service.getVehiculos();
+    public List<VehiculoDto> getVehiculos(@RequestAttribute("authenticatedMunicipality") String municipio) {
+        return this.service.getVehiculos().stream()
+                .filter(vehicle -> vehicle.municipio() == null || municipio.equalsIgnoreCase(vehicle.municipio()))
+                .toList();
     }
 
-    
-    @PostMapping ("/asignarVehiculos")
-    public void asignarVehiculos(@RequestBody AsignarVehiculoRequestDto request) {
-
-        if(request.cantidad() < 1 || request.cantidad()>100) 
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Demasiados vehículos. Se admiten entre 1 y 100");
-
-        this.service.asignarVehiculos(request.cantidad(), request.municipio());
+    @GetMapping("/flota")
+    public List<VehiculoDto> getFlota(@RequestAttribute("authenticatedMunicipality") String municipio) {
+        return this.service.getFlota(municipio);
     }
 
-    @PostMapping("/comprar")
-    @ResponseStatus(HttpStatus.CREATED)
-    public List<VehiculoDto> comprarVehiculos(
-            @Valid @RequestBody PurchaseVehiclesRequest request,
-            @RequestAttribute("authenticatedSessionToken") String sessionToken) {
-        return this.service.comprarVehiculos(
-                request.quantity(), request.paymentIntentId(), sessionToken);
+    @PostMapping("/ubicaciones")
+    public List<VehiculoDto> ubicar(@RequestAttribute("authenticatedMunicipality") String municipio,
+            @Valid @RequestBody UbicacionRequest request) {
+        List<Long> ids = request.vehiculoIds().stream().map(BigDecimal::longValueExact).toList();
+        return this.service.ubicarVehiculos(municipio, request.estacionId(), ids);
     }
-        
+
+    @PutMapping("/{id}/estado")
+    public VehiculoDto actualizarEstado(@RequestAttribute("authenticatedMunicipality") String municipio,
+            @PathVariable Long id, @Valid @RequestBody EstadoRequest request) {
+        return this.service.actualizarEstado(municipio, id, request.activo(), request.observacion());
+    }
 }

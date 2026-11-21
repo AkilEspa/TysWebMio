@@ -16,4 +16,7 @@ export interface VehiculoDto {
   bateria: number;
   activo: boolean;
   municipio: string;
+  estadoCompra?: 'ASIGNADA' | 'PREASIGNADA' | 'SIN_ASIGNAR';
+  estacionId?: string | null;
+  observacion?: string | null;
 }

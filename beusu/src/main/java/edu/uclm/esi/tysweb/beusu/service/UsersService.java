@@ -1,31 +1,50 @@
 package edu.uclm.esi.tysweb.beusu.service;
 
-import java.nio.charset.StandardCharsets;
+import java.net.SocketTimeoutException;
 import java.time.LocalDateTime;
+import java.util.Locale;
+import java.util.UUID;
 
-import jakarta.mail.MessagingException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
-import org.springframework.mail.MailException;
-import org.springframework.mail.javamail.MimeMessageHelper;
-import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.util.HtmlUtils;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.server.ResponseStatusException;
 
 import edu.uclm.esi.tysweb.beusu.dao.UserDao;
+import edu.uclm.esi.tysweb.beusu.dto.CitizenRegistrationRequest;
 import edu.uclm.esi.tysweb.beusu.dto.LoginRequest;
 import edu.uclm.esi.tysweb.beusu.dto.LoginResponse;
+import edu.uclm.esi.tysweb.beusu.dto.PasswordConfirmation;
 import edu.uclm.esi.tysweb.beusu.dto.RegistroRequest;
 import edu.uclm.esi.tysweb.beusu.dto.SessionResponse;
 import edu.uclm.esi.tysweb.beusu.model.User;
+import edu.uclm.esi.tysweb.beusu.model.AccountRole;
 
 /**
  * UsersService
  */
 @Service 
 public class UsersService {
+    public record Confirmation(AccountRole role, boolean paymentRequired) {}
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(UsersService.class);
+    private final BCryptPasswordEncoder passwords = new BCryptPasswordEncoder();
+    private final ApplicationEventPublisher events;
+
+    public UsersService(ApplicationEventPublisher events) {
+        this.events = events;
+    }
+
     @Autowired 
     private UserDao userDao;
 
@@ -36,13 +55,10 @@ public class UsersService {
     private GoogleAuthClient googleAuth;
 
     @Autowired
-    private JavaMailSender mailSender;
+    private AccountEmail accountEmail;
 
-    @Value("${app.mail.from}")
-    private String mailFrom;
-
-    @Value("${app.frontend.public-url}")
-    private String frontendPublicUrl;
+    @Autowired
+    private AccountLinks accountLinks;
 
     @Value("${app.token.caducidad.minutos:30}")
     private long minutosCaducidad;
@@ -53,56 +69,79 @@ public class UsersService {
     @Value("${app.session.caducidad.minutos:1440}")
     private long minutosCaducidadSesion;
 
+    @Transactional
     public void registerMunicipio(RegistroRequest body) {
-        Boolean existe = this.idee.existe(body.municipio());
-        if (!existe) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "El municipio no existe");
+        this.register(body.nombre(), body.apellidos(), body.email(), body.password(), AccountRole.MUNICIPAL,
+                body.municipio(), body.latitud(), body.longitud());
+    }
+
+    @Transactional
+    public void registerCitizen(CitizenRegistrationRequest body) {
+        this.register(body.nombre(), body.apellidos(), body.email(), body.password(), AccountRole.CITIZEN,
+                null, null, null);
+    }
+
+    private void register(String name, String surname, String email, String password, AccountRole role,
+            String municipality, Double latitude, Double longitude) {
+        String normalizedEmail = email.strip().toLowerCase(Locale.ROOT);
+        if (this.userDao.existsByEmailIgnoreCaseAndHoraConfirmacionIsNotNull(normalizedEmail)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "La cuenta ya existe y está activa");
         }
-
-        User existente = this.userDao.findByEmail(body.email());
-        User user;
-
-        if (existente != null) {
-            if (Boolean.TRUE.equals(existente.getActivo())) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "La cuenta ya existe y está activa");
-            } else {
-                existente.actualizarDatos(body);
-                user = existente;
-            }
-        } else {
-            user = new User(body);
+        if (role == AccountRole.MUNICIPAL) {
+            this.validateMunicipality(municipality);
         }
-
-        this.userDao.save(user);
-        String confirmationUrl = this.frontendPublicUrl + "/?confirmToken=" + user.getTokenCreacion();
+        User user = this.userDao.findByEmailForUpdate(normalizedEmail);
+        this.validateRegistration(user, role);
+        if (user == null) user = new User();
+        user.restartRegistration(name, surname, normalizedEmail, password, role, municipality, latitude, longitude);
         try {
-            var message = this.mailSender.createMimeMessage();
-            var helper = new MimeMessageHelper(
-                message,
-                true,
-                StandardCharsets.UTF_8.name()
-            );
-            helper.setFrom(this.mailFrom);
-            helper.setTo(user.getEmail());
-            helper.setSubject("Confirma tu cuenta del Portal municipal");
-            helper.setText(
-                this.buildConfirmationEmailText(user, confirmationUrl),
-                this.buildConfirmationEmailHtml(user, confirmationUrl)
-            );
-            this.mailSender.send(message);
-        } catch (MailException | MessagingException exception) {
-            throw new ResponseStatusException(
-                HttpStatus.SERVICE_UNAVAILABLE,
-                "La cuenta se ha guardado, pero no se pudo enviar el correo de confirmación. Comprueba el servicio SMTP y vuelve a intentarlo.",
-                exception
-            );
+            this.userDao.saveAndFlush(user);
+        } catch (DataIntegrityViolationException exception) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya existe un registro con este correo.", exception);
         }
+        String confirmationUrl = this.accountLinks.confirmationLink(user.getTokenCreacion()).toString();
+        this.accountEmail.send(new AccountEmail.Delivery(user.getEmail(), "Confirma tu cuenta de " + this.portalName(user),
+                this.buildConfirmationEmailText(user, confirmationUrl), this.buildConfirmationEmailHtml(user, confirmationUrl)));
+    }
+
+    private void validateMunicipality(String municipality) {
+        try {
+            if (!Boolean.TRUE.equals(this.idee.existe(municipality))) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "El municipio no existe");
+            }
+        } catch (ResourceAccessException exception) {
+            Throwable cause = exception.getMostSpecificCause();
+            LOGGER.warn("No se pudo consultar IDEE durante el registro municipal ({})", cause.getClass().getSimpleName());
+            String message = cause instanceof SocketTimeoutException
+                    ? "IDEE tardó demasiado en responder al comprobar el municipio. Vuelve a intentarlo."
+                    : "No se pudo conectar con IDEE para comprobar el municipio. Vuelve a intentarlo.";
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, message, exception);
+        } catch (RestClientException exception) {
+            LOGGER.warn("Falló la consulta de IDEE durante el registro municipal ({})", exception.getClass().getSimpleName());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "IDEE no devolvió una respuesta válida al comprobar el municipio.", exception);
+        }
+    }
+
+    private void validateRegistration(User user, AccountRole requestedRole) {
+        if (user == null) {
+            return;
+        }
+        if (user.getActivo()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "La cuenta ya existe y está activa");
+        }
+        if (user.getRentalAccessPaymentId() != null && requestedRole != user.getRole()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Completa el alta ciudadana iniciada con este correo.");
+        }
+    }
+
+    private String portalName(User user) {
+        return user.getRole() == AccountRole.CITIZEN ? "Rueda" : "Portal municipal";
     }
 
     private String buildConfirmationEmailText(User user, String confirmationUrl) {
         return "Hola " + user.getNombre() + ",\n\n"
-            + "Gracias por crear una cuenta para " + user.getMunicipio() + ". "
-            + "Confirma tu correo para activar el acceso al Portal municipal:\n\n"
+            + "Confirma tu correo para activar tu cuenta de " + this.portalName(user) + ":\n\n"
             + confirmationUrl + "\n\n"
             + "Este enlace caduca en " + this.minutosCaducidad + " minutos. "
             + "Si no has solicitado este registro, puedes ignorar este mensaje.";
@@ -110,7 +149,7 @@ public class UsersService {
 
     private String buildConfirmationEmailHtml(User user, String confirmationUrl) {
         String safeName = HtmlUtils.htmlEscape(user.getNombre());
-        String safeMunicipio = HtmlUtils.htmlEscape(user.getMunicipio());
+        String safePortal = HtmlUtils.htmlEscape(this.portalName(user));
         String safeUrl = HtmlUtils.htmlEscape(confirmationUrl);
 
         return """
@@ -128,7 +167,7 @@ public class UsersService {
                       <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="width:100%;max-width:600px;background-color:#ffffff;border-radius:16px;overflow:hidden;">
                         <tr>
                           <td style="background-color:#123c4a;padding:28px 36px;color:#ffffff;">
-                            <div style="font-size:13px;letter-spacing:1.5px;text-transform:uppercase;color:#b8e4dc;">Portal municipal</div>
+                            <div style="font-size:13px;letter-spacing:1.5px;text-transform:uppercase;color:#b8e4dc;">{{portal}}</div>
                             <div style="font-size:25px;font-weight:bold;margin-top:8px;">Activa tu cuenta</div>
                           </td>
                         </tr>
@@ -136,7 +175,7 @@ public class UsersService {
                           <td style="padding:36px;">
                             <p style="font-size:17px;line-height:1.5;margin:0 0 16px;">Hola {{nombre}},</p>
                             <p style="font-size:15px;line-height:1.7;color:#475569;margin:0 0 24px;">
-                              Gracias por registrar <strong>{{municipio}}</strong>. Confirma tu dirección de correo para activar tu cuenta y acceder a las herramientas de gestión municipal.
+                              Confirma tu dirección de correo para activar tu cuenta de <strong>{{portal}}</strong>.
                             </p>
                             <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 auto 24px;">
                               <tr>
@@ -158,7 +197,7 @@ public class UsersService {
                         </tr>
                         <tr>
                           <td style="padding:18px 36px;background-color:#f8fafc;color:#94a3b8;font-size:12px;text-align:center;">
-                            Este es un mensaje automático del Portal municipal.
+                            Este es un mensaje automático de {{portal}}.
                           </td>
                         </tr>
                       </table>
@@ -169,32 +208,50 @@ public class UsersService {
             </html>
             """
             .replace("{{nombre}}", safeName)
-            .replace("{{municipio}}", safeMunicipio)
+            .replace("{{portal}}", safePortal)
             .replace("{{url}}", safeUrl)
             .replace("{{caducidad}}", Long.toString(this.minutosCaducidad));
     }
 
-    public void confirmarCuenta(String token) {
+    @Transactional
+    public Confirmation confirmarCuenta(String token) {
+        User user = this.requirePendingConfirmation(token);
+        if (user.getRole() == AccountRole.CITIZEN && !user.hasPaidRentalAccess()) {
+            return new Confirmation(user.getRole(), true);
+        }
+        this.activate(user);
+        return new Confirmation(user.getRole(), false);
+    }
+
+    User requirePendingConfirmation(String token) {
         User user = this.userDao.findByTokenCreacion(token);
         if (user == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Token no existe");
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "El enlace de confirmación no existe o ya se ha usado.");
         }
         if (user.getActivo()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Cuenta ya confirmada");
         }
         
-        if (user.getHoraCreacion().plusMinutes(minutosCaducidad).isBefore(LocalDateTime.now())) {
+        LocalDateTime now = LocalDateTime.now();
+        if (!user.getHoraCreacion().plusMinutes(minutosCaducidad).isAfter(now)) {
             throw new ResponseStatusException(HttpStatus.GONE, "El token ha caducado. Vuelva a registrarse.");
         }
 
-        user.setHoraConfirmacion(LocalDateTime.now());
-        this.userDao.save(user);
+        return user;
     }
 
-    public LoginResponse login(String email, String password) {
-        User user = this.validateCredentials(email, password);
+    void activate(User user) {
+        user.setHoraConfirmacion(LocalDateTime.now());
+        user.setTokenCreacion(null);
+        this.events.publishEvent(new AccountEmail.Delivery(user.getEmail(), "Tu cuenta está confirmada",
+                "Tu cuenta de " + this.portalName(user) + " está confirmada. Ya puedes iniciar sesión.", null));
+    }
+
+    @Transactional
+    public LoginResponse login(String email, String password, AccountRole role) {
+        User user = this.validateCredentials(email, password, role);
         if (!user.isTwoFactorEnabled()) {
-            return new LoginResponse("SETUP_REQUIRED", null, this.activar2FA(email));
+            return new LoginResponse("SETUP_REQUIRED", null, this.setup2FA(user));
         }
 
         LocalDateTime ultimaVerificacion = user.getHoraUltimaVerificacion2FA();
@@ -206,28 +263,24 @@ public class UsersService {
         return this.createSession(user);
     }
 
-    public String activar2FA(String email, String password) {
-        this.validateCredentials(email, password);
-        return this.activar2FA(email);
+    @Transactional
+    public String activar2FA(String email, String password, AccountRole role) {
+        return this.setup2FA(this.validateCredentials(email, password, role));
     }
 
-    public String activar2FA(String email) {
-        User user = this.userDao.findByEmail(email);
-        if (user == null || !user.getActivo()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Cuenta inexistente o no activa");
-        }
+    private String setup2FA(User user) {
         if (user.isTwoFactorEnabled()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "El 2FA ya está activado");
         }
         if (user.getTwoFactorSecret() == null) {
             user.setTwoFactorSecret(this.googleAuth.createCredentials());
-            this.userDao.save(user);
         }
-        return this.googleAuth.getOtpAuthURL(email, user.getTwoFactorSecret());
+        return this.googleAuth.getOtpAuthURL(user.getEmail(), user.getTwoFactorSecret());
     }
 
-    public LoginResponse confirm2faCode(LoginRequest data) {
-        User user = this.validateCredentials(data.email(), data.password());
+    @Transactional
+    public LoginResponse confirm2faCode(LoginRequest data, AccountRole role) {
+        User user = this.validateCredentials(data.email(), data.password(), role);
         String secret = user.getTwoFactorSecret();
         if (secret == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Primero debes configurar el 2FA");
@@ -241,52 +294,47 @@ public class UsersService {
             user.setTwoFactorEnabled(true);
         }
 
-        this.userDao.save(user);
         return this.createSession(user);
     }
 
     public SessionResponse validateSession(String sessionToken) {
         User user = sessionToken == null ? null : this.userDao.findBySessionToken(sessionToken);
-        if (user == null || user.getHoraSessionToken() == null) {
+        if (user == null || !user.getActivo() || user.getHoraSessionToken() == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "La sesión no es válida");
         }
 
         if (!user.getHoraSessionToken().plusMinutes(this.minutosCaducidadSesion).isAfter(LocalDateTime.now())) {
-            user.setSessionToken(null);
-            user.setHoraSessionToken(null);
-            this.userDao.save(user);
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "La sesión ha caducado");
         }
 
-        return new SessionResponse(user.getNombre(), user.getEmail(), user.getMunicipio());
+        return new SessionResponse(user.getNombre(), user.getEmail(), user.getMunicipio(), user.getRole(),
+                user.hasPaidRentalAccess());
     }
 
+    @Transactional
     public void logout(String sessionToken) {
-        User user = sessionToken == null ? null : this.userDao.findBySessionToken(sessionToken);
+        User user = sessionToken == null ? null : this.userDao.findBySessionTokenForUpdate(sessionToken);
         if (user != null) {
-            user.setSessionToken(null);
-            user.setHoraSessionToken(null);
-            this.userDao.save(user);
+            user.clearSession();
         }
     }
 
     private LoginResponse createSession(User user) {
-        String sessionToken = java.util.UUID.randomUUID().toString();
+        String sessionToken = UUID.randomUUID().toString();
         user.setSessionToken(sessionToken);
         user.setHoraSessionToken(LocalDateTime.now());
-        this.userDao.save(user);
         return new LoginResponse("AUTHENTICATED", sessionToken);
     }
 
-    private User validateCredentials(String email, String password) {
-        User user = this.userDao.findByEmail(email);
-        if (user == null || !user.getActivo()) {
+    private User validateCredentials(String email, String password, AccountRole role) {
+        User user = this.userDao.findByEmailForUpdate(email.strip());
+        if (user == null || !user.getActivo()
+                || !PasswordConfirmation.fitsBcrypt(password)
+                || !this.passwords.matches(password, user.getPassword())) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Credenciales incorrectas o cuenta no activa");
         }
-        
-        org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder();
-        if (!encoder.matches(password, user.getPassword())) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Credenciales incorrectas");
+        if (role != null && role != user.getRole()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Esta cuenta corresponde al otro portal.");
         }
         return user;
     }

@@ -2,35 +2,31 @@ package edu.uclm.esi.tysweb.bealquileres.http;
 
 import java.util.List;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestAttribute;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
-import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
 
-import edu.uclm.esi.tysweb.bealquileres.dto.MunicipioRequest;
 import edu.uclm.esi.tysweb.bealquileres.dto.FeatureResponseDto;
-import edu.uclm.esi.tysweb.bealquileres.model.Feature;
 import edu.uclm.esi.tysweb.bealquileres.services.MunicipioService;
+import edu.uclm.esi.tysweb.bealquileres.services.MunicipioService.EstadoMunicipio;
+import edu.uclm.esi.tysweb.bealquileres.services.MunicipioService.PaginaPuntos;
 import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
 
 @RestController
 @RequestMapping("/api/municipios")
-@Tag(
-    name = "Municipios",
-    description = "Operaciones relacionadas con la gestión de municipios por parte de los ayuntamientos"
-)
+@Tag(name = "Municipios", description = "Gestión del municipio de la sesión")
 public class MunicipioController {
-
-    public record SetEstacionMapaRequest(Double latitud, Double longitud, Integer capacidad) {
-    }
 
     private final MunicipioService municipioService;
 
@@ -38,40 +34,42 @@ public class MunicipioController {
         this.municipioService = municipioService;
     }
 
-    @GetMapping("/getNumeroDeDirecciones") @Operation(summary = "Devuelve el número de direcciones del municipio pasado como parámetro")
-    public Integer getNumeroDeCalles(@RequestParam @Parameter(description = "Nombre de la ciudad") String municipio) {
+    @GetMapping("/estado")
+    public EstadoMunicipio estado(@RequestAttribute("authenticatedMunicipality") String municipio) {
+        return this.municipioService.estado(municipio);
+    }
+
+    @GetMapping("/getNumeroDeDirecciones")
+    @Operation(summary = "Devuelve el número de direcciones del municipio de la sesión")
+    public int getNumeroDeCalles(@RequestAttribute("authenticatedMunicipality") String municipio) {
         return this.municipioService.getNumeroDeDirecciones(municipio);
     }
 
     @PostMapping("/load")
-    @Operation(summary = "Carga en la base de datos las direcciones del municipio")
-    public void load(@RequestParam @Parameter(description = "Índice de la dirección inicial (0, por ejemplo)") Integer offset, 
-        @RequestParam  @Parameter(description = "Índice de la dirección final") Integer limit, 
-        @RequestParam(required = false) @Parameter(description = "Mostrar o no progreso") Boolean progress, 
-        @RequestBody MunicipioRequest request) {
-            
-        municipioService.load(request.municipio(), offset, limit, progress);
-    }
-    @PostMapping("/setEstacion")
-    public void setEstacion(@RequestBody SetEstacionDtoRequest request){
-        this.municipioService.setEstacionDtoRequest(request.municipio(), request.nombre(), request.numero(), request.capacidad());
-    }
-
-    @PostMapping("/setEstacionMapa")
     @ResponseStatus(HttpStatus.CREATED)
-    public FeatureResponseDto setEstacionMapa(
-            @RequestAttribute("authenticatedMunicipality") String municipio,
-            @RequestBody SetEstacionMapaRequest request) {
-        return this.municipioService.setEstacionDesdeMapa(
-                municipio, request.latitud(), request.longitud(), request.capacidad());
-    }
-    @GetMapping("/getFeatures/{municipio}")
-    public List<Feature> getFeatures(@PathVariable String municipio) {
-        return this.municipioService.getFeatures(municipio);
+    @Operation(summary = "Carga los puntos de interés del municipio de la sesión")
+    public EstadoMunicipio load(@RequestParam(defaultValue = "false") boolean progress,
+            @RequestAttribute("authenticatedMunicipality") String municipio) {
+        return this.municipioService.load(municipio, progress);
     }
 
-    @GetMapping("/getEstaciones/{municipio}")
-    public List<FeatureResponseDto> getEstaciones(@PathVariable String municipio) {
+    @GetMapping("/puntos")
+    public PaginaPuntos getFeatures(@RequestAttribute("authenticatedMunicipality") String municipio,
+            @RequestParam(defaultValue = "") @Size(max = 120) String q,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "30") @Min(1) @Max(100) int size) {
+        return this.municipioService.getFeatures(municipio, q, page, size);
+    }
+
+    @PostMapping({"/estaciones", "/setEstacion"})
+    @ResponseStatus(HttpStatus.CREATED)
+    public FeatureResponseDto setEstacion(@Valid @RequestBody SetEstacionDtoRequest request,
+            @RequestAttribute("authenticatedMunicipality") String municipio) {
+        return this.municipioService.setEstacion(municipio, request.puntoId(), request.capacidad().intValueExact());
+    }
+
+    @GetMapping({"/estaciones", "/getEstaciones/{municipio}"})
+    public List<FeatureResponseDto> getEstaciones(@RequestAttribute("authenticatedMunicipality") String municipio) {
         return this.municipioService.getEstaciones(municipio);
     }
 }

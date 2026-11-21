@@ -5,54 +5,41 @@ import { PaymentService } from './payments';
 import { environment } from '../../environments/environment';
 
 describe('PaymentService', () => {
+  const base = `${environment.bealquileresUrl}/vehiculos`;
   let service: PaymentService;
-  let httpTestingController: HttpTestingController;
+  let http: HttpTestingController;
 
   beforeEach(() => {
-    TestBed.configureTestingModule({
-      providers: [provideHttpClient(), provideHttpClientTesting()],
-    });
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
     service = TestBed.inject(PaymentService);
-    httpTestingController = TestBed.inject(HttpTestingController);
+    http = TestBed.inject(HttpTestingController);
   });
 
-  afterEach(() => {
-    httpTestingController.verify();
-  });
+  afterEach(() => http.verify());
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
+  it('consulta el precio y reserva por cantidad sin enviar precio ni municipio', () => {
+    service.price().subscribe(price => expect(price.unitPriceInCents).toBe(120000));
+    http.expectOne(`${base}/precio`).flush({ unitPriceInCents: 120000 });
 
-  it('creates an authenticated purchase intent with the requested quantity', () => {
-    const intent = {
-      clientSecret: 'pi_test_secret',
-      paymentIntentId: 'pi_test',
-      amountInCents: 10000,
-    };
-
-    service.createPurchaseIntent(1).subscribe((response) => {
-      expect(response).toEqual(intent);
-    });
-
-    const request = httpTestingController.expectOne(`${environment.beusuUrl}/payments/purchase-intent`);
+    service.reserve(2).subscribe();
+    const request = http.expectOne(`${base}/reservas`);
     expect(request.request.method).toBe('POST');
-    expect(request.request.body).toEqual({ quantity: 1 });
+    expect(request.request.body).toEqual({ quantity: 2 });
     expect(request.request.withCredentials).toBe(true);
-    request.flush(intent);
+    request.flush({});
   });
 
-  it('finalizes the paid purchase through the rentals backend', () => {
-    const vehicles = [{ id: 1, matricula: '0001', municipio: 'Albacete' }];
+  it('prepara y confirma el pago de la misma reserva', () => {
+    service.prepare('reserva-1').subscribe();
+    const prepare = http.expectOne(`${base}/reservas/reserva-1/pago`);
+    expect(prepare.request.body).toBeNull();
+    expect(prepare.request.withCredentials).toBe(true);
+    prepare.flush({ clientSecret: 'pi_test_secret', authorized: false });
 
-    service.completePurchase(1, 'pi_test').subscribe((response) => {
-      expect(response).toEqual(vehicles);
-    });
-
-    const request = httpTestingController.expectOne(`${environment.bealquileresUrl}/vehiculos/comprar`);
-    expect(request.request.method).toBe('POST');
-    expect(request.request.body).toEqual({ quantity: 1, paymentIntentId: 'pi_test' });
-    expect(request.request.withCredentials).toBe(true);
-    request.flush(vehicles);
+    service.complete('reserva-1').subscribe();
+    const confirm = http.expectOne(`${base}/reservas/reserva-1/confirmar`);
+    expect(confirm.request.body).toBeNull();
+    expect(confirm.request.withCredentials).toBe(true);
+    confirm.flush({ state: 'COMPLETED' });
   });
 });

@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, EventEmitter, inject, OnInit, Output } from '@angular/core';
+import { ChangeDetectorRef, Component, EventEmitter, inject, OnInit, Output } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter, finalize } from 'rxjs';
@@ -11,13 +11,11 @@ import { UbicarEstacionComponent } from './estaciones/ubicar-estacion.component'
 import { MapaComponent } from './mapa/mapa.component';
 import { GestionarVehiculosComponent } from './vehiculos/gestionar-vehiculos.component';
 import { Payments } from './payments/payments';
-import { ConsultarMapa } from './consultar-mapa/consultar-mapa';
-import { UbicarEstaciones } from './ubicar-estaciones/ubicar-estaciones';
 
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
+  imports: [CommonModule, ReactiveFormsModule, RouterLink],
   template: `
     <section class="login">
       <div class="section-heading">
@@ -78,6 +76,7 @@ import { UbicarEstaciones } from './ubicar-estaciones/ubicar-estaciones';
             }
           </button>
         </form>
+        <p><a routerLink="/recuperar-contrasena">¿Has olvidado la contraseña?</a></p>
       } @else if (twoFactorStep === 'setup') {
         @if (activationUrl) {
           <div class="two-factor-setup">
@@ -131,6 +130,7 @@ import { UbicarEstaciones } from './ubicar-estaciones/ubicar-estaciones';
   styleUrl: './app.css',
 })
 export class LoginComponent {
+  private readonly cdr = inject(ChangeDetectorRef);
   private readonly fb = inject(FormBuilder);
   private readonly usuarioService = inject(Usuario);
   private readonly router = inject(Router);
@@ -166,7 +166,7 @@ export class LoginComponent {
     this.successMessage = '';
 
     this.usuarioService.login(this.loginForm.getRawValue())
-      .pipe(finalize(() => this.isSubmitting = false))
+      .pipe(finalize(() => this.finishSubmission()))
       .subscribe({
         next: (response) => {
           if (response.status === 'AUTHENTICATED') {
@@ -201,6 +201,8 @@ export class LoginComponent {
       this.qrCodeDataUrl = await QRCode.toDataURL(url, { width: 240, margin: 1 });
     } catch {
       this.errorMessage = 'No se pudo generar el código QR. Usa la clave de configuración mostrada.';
+    } finally {
+      this.cdr.markForCheck();
     }
   }
 
@@ -219,7 +221,7 @@ export class LoginComponent {
       ...this.loginForm.getRawValue(),
       ...this.twoFactorForm.getRawValue(),
     })
-      .pipe(finalize(() => this.isSubmitting = false))
+      .pipe(finalize(() => this.finishSubmission()))
       .subscribe({
         next: (response) => {
           if (response.status === 'AUTHENTICATED') {
@@ -250,7 +252,7 @@ export class LoginComponent {
   }
 
   private completeLogin(): void {
-    this.usuarioService.autoLogin().subscribe({
+    this.usuarioService.autoLogin().pipe(finalize(() => this.cdr.markForCheck())).subscribe({
       next: (session) => {
         if (!session) {
           this.errorMessage = 'No se pudo validar la sesión iniciada. Vuelve a intentarlo.';
@@ -264,6 +266,11 @@ export class LoginComponent {
       },
     });
   }
+
+  private finishSubmission(): void {
+    this.isSubmitting = false;
+    this.cdr.markForCheck();
+  }
 }
 
 @Component({
@@ -276,7 +283,6 @@ export class LoginComponent {
     GestionarVehiculosComponent,
     MapaComponent,
     Payments,
-    UbicarEstaciones,
   ],
   template: `
     <section class="portal-home" aria-labelledby="portal-title">
@@ -287,8 +293,8 @@ export class LoginComponent {
       <h1 id="portal-title">Opciones</h1>
       <ol class="portal-options">
         <li><button type="button" (click)="selectOption(1)">Crear vehículos</button></li>
-        <li><button type="button" (click)="selectOption(2)">Ubicar estaciones</button></li>
-        <li><button type="button" (click)="selectOption(3)">Gestionar estación</button></li>
+        <li><button type="button" (click)="selectOption(2)">Cargar municipio</button></li>
+        <li><button type="button" (click)="selectOption(3)">Ubicar estación</button></li>
         <li><button type="button" (click)="selectOption(4)">Gestionar vehículos</button></li>
         <li><button type="button" (click)="selectOption(5)">Gestionar tráfico</button></li>
         <li><button type="button" (click)="selectOption(6)">Comprar bicicletas</button></li>
@@ -296,9 +302,9 @@ export class LoginComponent {
       @if (selectedOption === 1) {
         <app-crear-vehiculos></app-crear-vehiculos>
       } @else if (selectedOption === 2) {
-        <app-ubicar-estacion></app-ubicar-estacion>
+        <app-ubicar-estacion [soloCarga]="true"></app-ubicar-estacion>
       } @else if (selectedOption === 3) {
-        <app-ubicar-estaciones></app-ubicar-estaciones>
+        <app-ubicar-estacion></app-ubicar-estacion>
       } @else if (selectedOption === 4) {
         <app-gestionar-vehiculos></app-gestionar-vehiculos>
       } @else if (selectedOption === 5) {
@@ -309,10 +315,6 @@ export class LoginComponent {
         }
       } @else if (selectedOption === 6) {
         <app-payments></app-payments>
-      } @else if (selectedOption > 0) {
-        <p class="option-notice" role="status">
-          El backend todavía no ofrece una API para consultar o modificar estaciones existentes.
-        </p>
       }
       @if (errorMessage) {
         <p class="error-message" role="alert">{{ errorMessage }}</p>
@@ -363,7 +365,7 @@ export class MenuComponent {
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [CommonModule, RouterOutlet, RouterLink, RouterLinkActive, ConsultarMapa],
+  imports: [CommonModule, RouterOutlet, RouterLink, RouterLinkActive],
   templateUrl: './app.html',
   styleUrl: './app.css',
 })
@@ -388,12 +390,15 @@ export class App implements OnInit {
       .subscribe((event) => this.updateAuthRoute(event.urlAfterRedirects));
 
     const url = new URL(window.location.href);
+    this.registrationConfirmed = url.searchParams.get('confirmation') === 'success';
     const token = url.searchParams.get('confirmToken');
 
     if (!token) {
       return;
     }
 
+    url.searchParams.delete('confirmToken');
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
     this.isConfirmingRegistration = true;
 
     this.usuarioService.confirmRegistration(token)
@@ -401,8 +406,6 @@ export class App implements OnInit {
       .subscribe({
         next: () => {
           this.registrationConfirmed = true;
-          url.searchParams.delete('confirmToken');
-          window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
           this.router.navigateByUrl('/login');
         },
         error: (err: HttpErrorResponse) => {
@@ -416,7 +419,8 @@ export class App implements OnInit {
   }
 
   private updateAuthRoute(url: string): void {
-    this.isAuthRoute = url.split('?')[0] === '/login' || url.split('?')[0] === '/registro';
+    const path = url.split(/[?#]/)[0];
+    this.isAuthRoute = ['/login', '/registro', '/recuperar-contrasena', '/nueva-contrasena'].includes(path);
   }
 
   private getErrorMessage(error: HttpErrorResponse): string {

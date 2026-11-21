@@ -34,16 +34,19 @@ export class AppComponent implements OnInit {
       .subscribe((event) => this.updateRoute(event.urlAfterRedirects));
 
     const url = new URL(window.location.href);
+    if (url.searchParams.get('confirmation') === 'success') {
+      this.confirmationMessage = 'Correo confirmado. Ya puedes iniciar sesión.';
+    }
     const token = url.searchParams.get('confirmToken');
     if (token) {
+      url.searchParams.delete('confirmToken');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
       this.isConfirming = true;
       this.usuario.confirmRegistration(token)
         .pipe(finalize(() => this.isConfirming = false))
         .subscribe({
           next: () => {
             this.confirmationMessage = 'Correo confirmado. Ya puedes iniciar sesión.';
-            url.searchParams.delete('confirmToken');
-            window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
             this.router.navigateByUrl('/login');
           },
           error: (error: HttpErrorResponse) => {
@@ -67,8 +70,8 @@ export class AppComponent implements OnInit {
   }
 
   private updateRoute(url: string): void {
-    const path = url.split('?')[0];
-    this.isAuthRoute = path === '/login' || path === '/registro';
+    const path = url.split(/[?#]/)[0];
+    this.isAuthRoute = ['/login', '/registro', '/activar-cuenta', '/recuperar-contrasena', '/nueva-contrasena'].includes(path);
   }
 
   private errorText(error: HttpErrorResponse, fallback: string): string {

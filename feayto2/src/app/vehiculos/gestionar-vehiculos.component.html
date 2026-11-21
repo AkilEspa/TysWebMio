@@ -1,50 +1,121 @@
-<section class="feature-panel">
+<section class="feature-panel" aria-labelledby="fleet-title">
   <header class="feature-heading">
-    <p class="eyebrow">Flota municipal</p>
-    <h2>Gestionar vehículos</h2>
-    <p>Consulta la flota disponible y asigna vehículos a un municipio.</p>
+    <h2 id="fleet-title">Gestionar vehículos</h2>
   </header>
 
-  <form class="assign-form" (ngSubmit)="asignarVehiculos()">
-    <label for="assign-city">Municipio</label>
-    <input id="assign-city" name="municipio" [(ngModel)]="municipio" required>
-    <label for="assign-count">Cantidad</label>
-    <input id="assign-count" name="cantidad" type="number" [(ngModel)]="cantidad" min="1" max="100" required>
-    <button type="submit" class="action-button" [disabled]="isLoading">
-      {{ isLoading ? 'Procesando…' : 'Asignar vehículos' }}
-    </button>
-  </form>
-
-  @if (isLoading) {
-    <p class="loading-message" role="status">Consultando bealquileres…</p>
+  @if (loadingFleet()) {
+    <p role="status">Consultando flota…</p>
   }
-  @if (successMessage) {
-    <p class="success-message" role="status">{{ successMessage }}</p>
-  }
-  @if (errorMessage) {
-    <p class="error-message" role="alert">{{ errorMessage }}</p>
+  @if (fleetError()) {
+    <p class="error-message" role="alert">{{ fleetError() }}</p>
+    <button type="button" (click)="cargarFlota()">Reintentar consulta de flota</button>
   }
 
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr><th>Matrícula</th><th>Municipio</th><th>Batería</th><th>Distancia total</th><th>Estado</th></tr>
-      </thead>
-      <tbody>
-        @for (vehiculo of vehiculos; track vehiculo.id) {
+  @if (vehiculos().length > 0) {
+    <div class="table-wrap">
+      <table>
+        <thead>
           <tr>
-            <td>{{ vehiculo.matricula }}</td>
-            <td>{{ vehiculo.municipio || 'Disponible' }}</td>
-            <td>{{ vehiculo.bateria }}</td>
-            <td>{{ vehiculo.distanciaTotal }}</td>
-            <td>{{ vehiculo.activo ? 'Activo' : 'Inactivo' }}</td>
+            <th scope="col">Selección</th>
+            <th scope="col">Matrícula</th>
+            <th scope="col">Ubicación</th>
+            <th scope="col">Batería</th>
+            <th scope="col">Estado</th>
+            <th scope="col">Observación</th>
+            <th scope="col">Acciones</th>
           </tr>
-        } @empty {
-          @if (!isLoading) {
-            <tr><td colspan="5" class="empty-state">No hay vehículos para mostrar.</td></tr>
+        </thead>
+        <tbody>
+          @for (vehiculo of vehiculos(); track vehiculo.id) {
+            <tr>
+              <td>
+                <input type="checkbox" #vehicleCheck [attr.aria-label]="'Seleccionar bicicleta ' + vehiculo.matricula"
+                  [checked]="seleccion().has(vehiculo.id)" [disabled]="saving() || estaciones().length === 0"
+                  (change)="seleccionar(vehiculo.id, vehicleCheck.checked)">
+              </td>
+              <th scope="row">{{ vehiculo.matricula }}</th>
+              <td>{{ ubicacion(vehiculo) }}</td>
+              <td>{{ vehiculo.bateria }} %</td>
+              <td>{{ vehiculo.activo ? 'Activa' : 'Inactiva' }}</td>
+              <td class="observation">{{ vehiculo.observacion || '—' }}</td>
+              <td>
+                <button type="button" (click)="editar(vehiculo)" [disabled]="saving()"
+                  [attr.aria-label]="'Editar estado de la bicicleta ' + vehiculo.matricula">
+                  Editar estado
+                </button>
+              </td>
+            </tr>
           }
-        }
-      </tbody>
-    </table>
-  </div>
+        </tbody>
+      </table>
+    </div>
+
+    <section class="operation" aria-labelledby="placement-title">
+      <h3 id="placement-title">Ubicar bicicletas</h3>
+      @if (loadingStations()) {
+        <p role="status">Consultando estaciones…</p>
+      }
+      @if (stationError()) {
+        <p class="error-message" role="alert">{{ stationError() }}</p>
+        <button type="button" (click)="cargarEstaciones()">Reintentar consulta de estaciones</button>
+      } @else if (estaciones().length === 0 && !loadingStations()) {
+        <p>Crea una estación desde «Municipio y estaciones» para ubicar bicicletas.</p>
+      }
+      @if (estaciones().length > 0) {
+        <form (ngSubmit)="ubicar()">
+          <p>{{ seleccion().size }} bicicletas seleccionadas</p>
+          <label for="fleet-station">Estación de destino</label>
+          <select id="fleet-station" name="estacionId" [(ngModel)]="estacionId" [disabled]="saving()" required>
+            <option value="">Elige una estación</option>
+            @for (estacion of estaciones(); track estacion.id) {
+              <option [value]="estacion.id">
+                {{ nombreEstacion(estacion) }} ({{ estacion.ocupadas ?? 0 }} de {{ estacion.capacidad }} ocupadas
+                @if (estacion.reservadas) { · {{ estacion.reservadas }} reservadas })
+              </option>
+            }
+          </select>
+          <button type="submit" class="action-button"
+            [disabled]="saving() || loadingStations() || !estacionId || seleccion().size === 0">
+            Ubicar selección
+          </button>
+        </form>
+      }
+    </section>
+
+    @if (editando(); as bicicleta) {
+      <section class="operation" aria-labelledby="administrative-title">
+        <h3 id="administrative-title">Estado de la bicicleta {{ bicicleta.matricula }}</h3>
+        <form (ngSubmit)="guardarEstado()">
+          <div>
+            <label for="fleet-active">Estado</label>
+            <select id="fleet-active" name="activo" [(ngModel)]="activo" [disabled]="saving()">
+              <option [ngValue]="true">Activa</option>
+              <option [ngValue]="false">Inactiva</option>
+            </select>
+          </div>
+          <div>
+            <label for="fleet-observation">Observación</label>
+            <textarea id="fleet-observation" name="observacion" [(ngModel)]="observacion"
+              [disabled]="saving()" rows="3" maxlength="500"></textarea>
+          </div>
+          <div class="controls">
+            <button type="submit" class="action-button" [disabled]="saving()">Guardar estado</button>
+            <button type="button" (click)="editando.set(null)" [disabled]="saving()">Cancelar</button>
+          </div>
+        </form>
+      </section>
+    }
+  } @else if (!loadingFleet() && !fleetError()) {
+    <p>Todavía no hay bicicletas asignadas a tu municipio.</p>
+  }
+
+  @if (saving()) {
+    <p role="status">Guardando cambios…</p>
+  }
+  @if (errorMessage()) {
+    <p class="error-message" role="alert">{{ errorMessage() }}</p>
+  }
+  @if (successMessage()) {
+    <p class="success-message" role="status">{{ successMessage() }}</p>
+  }
 </section>

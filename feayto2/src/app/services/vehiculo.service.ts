@@ -16,12 +16,17 @@ export class VehiculoService {
     return this.http.get<VehiculoDto[]>(`${this.urlAlquileres}/getVehiculos`, { withCredentials: true });
   }
 
-  asignarVehiculos(request: AsignarVehiculosRequest) {
-    return this.http.post<void>(`${this.urlAlquileres}/asignarVehiculos`, request, { withCredentials: true });
+  getFlota() {
+    return this.http.get<VehiculoDto[]>(`${this.urlAlquileres}/flota`, { withCredentials: true });
   }
-}
 
-export interface AsignarVehiculosRequest {
-  municipio: string;
-  cantidad: number;
+  ubicar(estacionId: string, vehiculoIds: number[]) {
+    return this.http.post<VehiculoDto[]>(`${this.urlAlquileres}/ubicaciones`, { estacionId, vehiculoIds },
+      { withCredentials: true });
+  }
+
+  actualizarEstado(id: number, activo: boolean, observacion: string | null) {
+    return this.http.put<VehiculoDto>(`${this.urlAlquileres}/${id}/estado`, { activo, observacion },
+      { withCredentials: true });
+  }
 }

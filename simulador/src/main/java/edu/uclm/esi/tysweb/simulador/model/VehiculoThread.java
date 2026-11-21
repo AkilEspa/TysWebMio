@@ -1,112 +1,91 @@
 package edu.uclm.esi.tysweb.simulador.model;
 
 import java.util.List;
+import java.util.Locale;
 
 import edu.uclm.esi.tysweb.simulador.dto.Instruction;
 
-public class VehiculoThread implements Runnable {
-
+public class VehiculoThread {
     private static final int INTERVALO_SEGUNDOS = 10;
 
-    private final Vehiculo vehiculo;
-
-    public VehiculoThread(Vehiculo vehiculo) {
-        this.vehiculo = vehiculo;
-    }
-
-    private double metrosPorTick() {
-        return this.vehiculo.getMps() * INTERVALO_SEGUNDOS;
-    }
-
-    @Override
-    public void run() {
-        List<Instruction> instrucciones = vehiculo.getInstrucciones();
-
-        if (instrucciones == null || instrucciones.isEmpty())
-            return;
-
-        int instructionIndex = 0;
-        double recorridaEnInstruccion = 0.0;
-
-        Instruction primera = instrucciones.get(0);
-
-        vehiculo.setCurrentLongitude(primera.orig().get(0));
-        vehiculo.setCurrentLatitude(primera.orig().get(1));
-
-        while (instructionIndex < instrucciones.size()) {
-            try {
-                Thread.sleep(INTERVALO_SEGUNDOS * 1000L);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
-            }
-
-            double distanciaDisponible = this.metrosPorTick();
-            this.vehiculo.recalculateKmh();
-            Instruction instruccionActual = null;
-
-            while (distanciaDisponible > 0 && instructionIndex < instrucciones.size()) {
-                Instruction instruccion = instrucciones.get(instructionIndex);
-                instruccionActual = instruccion;
-
-                double distanciaInstruccion = parseDistance(instruccion.distance());
-                double distanciaRestante = distanciaInstruccion - recorridaEnInstruccion;
-                double avance = Math.min(distanciaDisponible, distanciaRestante);
-
-                recorridaEnInstruccion += avance;
-                distanciaDisponible -= avance;
-
-                vehiculo.addDistanciaRecorrida(avance);
-
-                double porcentaje = recorridaEnInstruccion / distanciaInstruccion;
-
-                actualizarPosicion(instruccion, porcentaje);
-
-                if (recorridaEnInstruccion >= distanciaInstruccion) {
-                    vehiculo.setCurrentLongitude(instruccion.dest().get(0));
-                    vehiculo.setCurrentLatitude(instruccion.dest().get(1));
-
-                    instructionIndex++;
-                    recorridaEnInstruccion = 0.0;
-                }
-            }
-
-            if (instruccionActual != null) {
-                vehiculo.setCurrentStreet(instruccionActual.description());
-                //mostrarPosicion();
-            }
+    private record Etapa(Instruction instruction, double metres) {
+        Etapa(Instruction instruction) {
+            this(instruction, parseDistance(instruction.distance()));
+            validatePoint(instruction.orig());
+            validatePoint(instruction.dest());
         }
     }
 
-    private void actualizarPosicion(Instruction instruccion, double porcentaje) {
-        double origLon = instruccion.orig().get(0);
-        double origLat = instruccion.orig().get(1);
+    private final Vehiculo vehiculo;
+    private final List<Etapa> etapas;
 
-        double destLon = instruccion.dest().get(0);
-        double destLat = instruccion.dest().get(1);
-
-        vehiculo.setCurrentLongitude(origLon + (destLon - origLon) * porcentaje);
-        vehiculo.setCurrentLatitude(origLat + (destLat - origLat) * porcentaje);
+    public VehiculoThread(Vehiculo vehiculo) {
+        this.vehiculo = vehiculo;
+        this.etapas = vehiculo.getInstrucciones().stream().map(Etapa::new).filter(etapa -> etapa.metres() > 0).toList();
+        if (this.etapas.isEmpty()) throw new IllegalArgumentException("La ruta no tiene distancia.");
     }
 
-    private void mostrarPosicion() {
-        System.out.printf(
-                "Posición: %.6f, %.6f - %s - Distancia recorrida: %.2f m%n",
-                vehiculo.getCurrentLatitude(),
-                vehiculo.getCurrentLongitude(),
-                vehiculo.getCurrentStreet(),
-                vehiculo.getDistanciaRecorrida());
+    public boolean recorrer() {
+        int index = 0;
+        double offset = this.vehiculo.getPosicion().metres();
+        // Al recuperar un alquiler, se salta la distancia ya persistida.
+        while (index < this.etapas.size() && offset >= this.etapas.get(index).metres()) {
+            offset -= this.etapas.get(index++).metres();
+        }
+
+        while (index < this.etapas.size()) {
+            try {
+                Thread.sleep(INTERVALO_SEGUNDOS * 1000L);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+            double remaining = this.vehiculo.getMps() * INTERVALO_SEGUNDOS;
+            while (remaining > 0 && index < this.etapas.size()) {
+                Etapa stage = this.etapas.get(index);
+                double available = stage.metres() - offset;
+                double advance = Math.min(remaining, available);
+                offset += advance;
+                this.avanzar(stage.instruction(), offset / stage.metres(), advance);
+                remaining -= advance;
+                if (advance == available) {
+                    index++;
+                    offset = 0;
+                }
+            }
+            this.vehiculo.recalculateKmh();
+        }
+
+        var destination = this.vehiculo.getDestino();
+        this.vehiculo.avanzar(destination.getLatitude(), destination.getLongitude(), destination.getName(), 0);
+        return true;
     }
 
-    private double parseDistance(String distance) {
-        String value = distance
-                .trim()
-                .toLowerCase()
-                .replace(",", ".");
+    private void avanzar(Instruction instruction, double fraction, double metres) {
+        double longitude = interpolate(instruction.orig().get(0), instruction.dest().get(0), fraction);
+        double latitude = interpolate(instruction.orig().get(1), instruction.dest().get(1), fraction);
+        this.vehiculo.avanzar(latitude, longitude, instruction.description(), metres);
+    }
 
-        if (value.endsWith("km"))
-            return Double.parseDouble(value.replace("km", "").trim()) * 1000.0;
+    private static double interpolate(double origin, double destination, double fraction) {
+        return origin + (destination - origin) * fraction;
+    }
 
-        return Double.parseDouble(value.replace("m", "").trim());
+    private static void validatePoint(List<Double> point) {
+        if (point == null || point.size() < 2 || point.get(0) == null || point.get(1) == null
+                || !Double.isFinite(point.get(0)) || !Double.isFinite(point.get(1))
+                || Math.abs(point.get(0)) > 180 || Math.abs(point.get(1)) > 90) {
+            throw new IllegalArgumentException("La ruta contiene coordenadas inválidas.");
+        }
+    }
+
+    private static double parseDistance(String distance) {
+        if (distance == null) throw new IllegalArgumentException("Falta la distancia de una instrucción.");
+        String value = distance.strip().toLowerCase(Locale.ROOT).replace(',', '.');
+        double metres = value.endsWith("km")
+                ? Double.parseDouble(value.substring(0, value.length() - 2).strip()) * 1000
+                : Double.parseDouble(value.replace("m", "").strip());
+        if (!Double.isFinite(metres) || metres < 0) throw new IllegalArgumentException("La distancia de la ruta no es válida.");
+        return metres;
     }
 }

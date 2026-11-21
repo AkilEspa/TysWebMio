@@ -3,41 +3,40 @@ package edu.uclm.esi.tysweb.bealquileres;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.client.HttpClientErrorException;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
+import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
-import java.io.IOException;
-import java.util.Arrays;
+import java.util.Map;
 
-import jakarta.servlet.http.Cookie;
+import edu.uclm.esi.tysweb.bealquileres.SessionAuthorization.Role;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
-record SessionUserResponse(String nombre, String email, String municipio) {}
-
 @Configuration
 public class WebConfiguration implements WebMvcConfigurer {
-    private final SessionAuthorizationInterceptor sessionAuthorizationInterceptor;
+    private static final String[] CITIZEN_PATHS = { "/api/alquileres", "/api/alquileres/**" };
+    private final SessionAuthorization authorization;
     private final String[] frontendUrls;
 
     public WebConfiguration(
-            @Value("${app.users.url:http://localhost:8080}") String usersServiceUrl,
+            SessionAuthorization authorization,
             @Value("${app.frontend.url:http://localhost:4200}") String frontendUrl,
             @Value("${app.frontend.secondary-url:http://localhost:4201}") String secondaryFrontendUrl) {
-        this.sessionAuthorizationInterceptor = new SessionAuthorizationInterceptor(usersServiceUrl);
+        this.authorization = authorization;
         this.frontendUrls = new String[] { frontendUrl, secondaryFrontendUrl };
     }
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        registry.addInterceptor(this.sessionAuthorizationInterceptor)
-                .addPathPatterns("/api/**", "/mapa/**");
+        registry.addInterceptor(new SessionAuthorizationInterceptor(this.authorization, Role.MUNICIPAL))
+                .addPathPatterns("/api/**", "/mapa/**")
+                .excludePathPatterns(CITIZEN_PATHS);
+        registry.addInterceptor(new SessionAuthorizationInterceptor(this.authorization, Role.CITIZEN))
+                .addPathPatterns(CITIZEN_PATHS);
     }
 
     @Override
@@ -51,59 +50,37 @@ public class WebConfiguration implements WebMvcConfigurer {
 }
 
 class SessionAuthorizationInterceptor implements HandlerInterceptor {
-    private final RestClient restClient;
+    private final SessionAuthorization authorization;
+    private final Role role;
 
-    SessionAuthorizationInterceptor(String usersServiceUrl) {
-        this.restClient = RestClient.builder().baseUrl(usersServiceUrl).build();
+    SessionAuthorizationInterceptor(SessionAuthorization authorization, Role role) {
+        this.authorization = authorization;
+        this.role = role;
     }
 
     @Override
-    public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
-            throws IOException {
+    public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             return true;
         }
 
-        String sessionToken = request.getHeader("X-Session-Token");
-        if (sessionToken == null || sessionToken.isBlank()) {
-            Cookie[] cookies = request.getCookies();
-            if (cookies != null) {
-                sessionToken = Arrays.stream(cookies)
-                        .filter(cookie -> "sessionToken".equals(cookie.getName()))
-                        .map(Cookie::getValue)
-                        .findFirst()
-                        .orElse(null);
-            }
-        }
+        String token = this.authorization.tokenFrom(request);
+        var session = this.authorization.require(token, this.role);
+        validateMunicipalPath(request, session.municipio());
+        request.setAttribute("authenticatedUserEmail", session.email());
+        request.setAttribute("authenticatedRentalAccessPaid", Boolean.TRUE.equals(session.rentalAccessPaid()));
+        request.setAttribute("authenticatedMunicipality", session.municipio());
+        request.setAttribute("authenticatedSessionToken", token);
+        return true;
+    }
 
-        if (sessionToken == null || sessionToken.isBlank()) {
-            response.sendError(HttpStatus.UNAUTHORIZED.value(), "Inicia sesión para continuar");
-            return false;
-        }
-
-        try {
-            SessionUserResponse session = this.restClient.get()
-                    .uri("/users/validateSession")
-                    .header("X-Session-Token", sessionToken)
-                    .retrieve()
-                    .body(SessionUserResponse.class);
-            if (session == null || session.email() == null) {
-                throw new ResponseStatusException(
-                        HttpStatus.SERVICE_UNAVAILABLE,
-                        "El servicio de usuarios no devolvió la sesión validada");
+    private void validateMunicipalPath(HttpServletRequest request, String municipality) {
+        if (this.role == Role.MUNICIPAL
+                && request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE) instanceof Map<?, ?> variables) {
+            Object city = variables.containsKey("municipio") ? variables.get("municipio") : variables.get("city");
+            if (city instanceof String name && !municipality.equalsIgnoreCase(name)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "La operación pertenece a otro municipio.");
             }
-            request.setAttribute("authenticatedUserEmail", session.email());
-            request.setAttribute("authenticatedMunicipality", session.municipio());
-            request.setAttribute("authenticatedSessionToken", sessionToken);
-            return true;
-        } catch (HttpClientErrorException.Unauthorized exception) {
-            response.sendError(HttpStatus.UNAUTHORIZED.value(), "La sesión no es válida o ha caducado");
-            return false;
-        } catch (RestClientException exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    "No se pudo validar la sesión con el servicio de usuarios",
-                    exception);
         }
     }
 }

@@ -14,6 +14,7 @@ public record VehiculoSimulador(String matricula,
     Double latitudActual, 
     String direccion, 
     Double kmh, 
-    Double distanciaRecorrida) {
+    Double distanciaRecorrida,
+    Double bateria) {
 
 }

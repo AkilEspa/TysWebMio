@@ -1,147 +1,215 @@
 package edu.uclm.esi.tysweb.bealquileres.services;
 
-import java.util.ArrayList;
+import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.stream.Collectors;
 
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.server.ResponseStatusException;
 
 import edu.uclm.esi.tysweb.bealquileres.dao.FeatureDao;
+import edu.uclm.esi.tysweb.bealquileres.dao.AlquilerDao;
 import edu.uclm.esi.tysweb.bealquileres.dao.MunicipioDao;
-import edu.uclm.esi.tysweb.bealquileres.dto.FeatureResponseDto;
+import edu.uclm.esi.tysweb.bealquileres.dao.VehiculoDao;
+import edu.uclm.esi.tysweb.bealquileres.dao.VehiculoDao.OcupacionEstacion;
 import edu.uclm.esi.tysweb.bealquileres.dto.FeatureDto;
+import edu.uclm.esi.tysweb.bealquileres.dto.FeatureResponseDto;
 import edu.uclm.esi.tysweb.bealquileres.model.Feature;
 import edu.uclm.esi.tysweb.bealquileres.model.Municipio;
+import jakarta.persistence.EntityManager;
 
 @Service
 public class MunicipioService {
 
+    public record EstadoMunicipio(boolean cargado, long totalPuntos) {}
+
+    public record PaginaPuntos(List<FeatureResponseDto> puntos, int pagina, int totalPaginas, long totalPuntos) {}
+
     private final CartoCiudadClient cartoCiudadClient;
-    private final MunicipioDao dao;
+    private final MunicipioDao municipioDao;
     private final FeatureDao featureDao;
+    private final VehiculoDao vehiculoDao;
+    private final AlquilerDao alquilerDao;
+    private final SseService sseService;
+    private final EntityManager entityManager;
+    private final TransactionTemplate transactions;
 
-    @Autowired 
-    private SseService sseService;
-
-    public MunicipioService(CartoCiudadClient cartoCiudadClient, MunicipioDao dao, FeatureDao featureDao) {
+    public MunicipioService(CartoCiudadClient cartoCiudadClient, MunicipioDao municipioDao, FeatureDao featureDao,
+            VehiculoDao vehiculoDao, AlquilerDao alquilerDao, SseService sseService, EntityManager entityManager,
+            PlatformTransactionManager transactionManager) {
         this.cartoCiudadClient = cartoCiudadClient;
-        this.dao = dao;
+        this.municipioDao = municipioDao;
         this.featureDao = featureDao;
+        this.vehiculoDao = vehiculoDao;
+        this.alquilerDao = alquilerDao;
+        this.sseService = sseService;
+        this.entityManager = entityManager;
+        this.transactions = new TransactionTemplate(transactionManager);
     }
 
-    public void load(String name, Integer offset, Integer limit, Boolean progress) {
-        List<FeatureDto> features = cartoCiudadClient.load(name, offset, limit);
-        Municipio municipio = this.dao.findByName(name);
-        if (municipio==null) {
-            municipio = new Municipio();
-            municipio.setName(name);
-            this.dao.save(municipio);
+    public EstadoMunicipio load(String name, boolean progress) {
+        Municipio existing = this.municipioDao.findByNameIgnoreCase(name);
+        if (existing != null && existing.hasLoadedFeatures()) {
+            throw alreadyLoaded();
         }
 
-        final int BATCH_SIZE = 500;
-        int processed = 0;
-        List<Feature> batch = new ArrayList<>(BATCH_SIZE);
+        List<FeatureDto> features = this.cartoCiudadClient.loadMunicipality(name, processed -> {
+            if (progress) {
+                this.sseService.send(name, "progress", processed);
+            }
+        });
+        if (features.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "IDEE no devolvió direcciones para este municipio.");
+        }
 
-        for (FeatureDto dto : features) {
-            Feature feature = new Feature();
-            feature.setIdeeId(dto.id());
-            feature.setLatitude(dto.geometry().coordinates().get(0));
-            feature.setLongitude(dto.geometry().coordinates().get(1));
-            feature.setMunicipio(municipio);
-            feature.setName(dto.properties().componentThoroughfareName());
-            feature.setNumber(dto.properties().locatorDesignatorAddressNumber());
-            feature.setZipCode(dto.properties().componenPostalDescriptor());
+        try {
+            this.transactions.executeWithoutResult(status -> this.saveMunicipality(name, existing, features));
+        } catch (DataIntegrityViolationException exception) {
+            Municipio saved = this.municipioDao.findByNameIgnoreCase(name);
+            if (saved != null && saved.hasLoadedFeatures()) {
+                throw alreadyLoaded();
+            }
+            throw exception;
+        }
+        if (progress) {
+            this.sseService.send(name, "completed", features.size());
+        }
+        return new EstadoMunicipio(true, features.size());
+    }
 
-            processed++;
-            batch.add(feature);
-            if (batch.size()==BATCH_SIZE) {
-                this.featureDao.saveAllAndFlush(batch);
-                if (progress)
-                    this.sseService.send(name, "progress", processed);
-                batch.clear();
+    private void saveMunicipality(String name, Municipio existing, List<FeatureDto> features) {
+        Municipio municipality = existing == null ? null : this.municipioDao.findByNameForUpdate(existing.getName());
+        var previous = new HashMap<String, Feature>();
+        if (municipality == null) {
+            municipality = new Municipio();
+            municipality.setName(name);
+            municipality = this.municipioDao.saveAndFlush(municipality);
+        } else {
+            if (municipality.hasLoadedFeatures()) {
+                throw alreadyLoaded();
+            }
+            for (Feature feature : this.featureDao.findAllByMunicipioAndIdeeIdIsNotNullOrderById(municipality)) {
+                previous.merge(feature.getIdeeId(), feature, (first, next) ->
+                        first.getCapacidad() == null && next.getCapacidad() != null ? next : first);
             }
         }
 
-        if (!batch.isEmpty())
-            this.featureDao.saveAllAndFlush(batch);
-
-        if (progress)
-            this.sseService.send(name, "completed", processed);
-
-        System.out.println("Terminado: " + processed);
+        for (FeatureDto dto : features) {
+            Feature feature = previous.get(dto.id());
+            if (feature == null) {
+                feature = new Feature();
+                feature.setMunicipio(municipality);
+                feature.setIdeeId(dto.id());
+                this.updateAddress(feature, dto);
+                this.entityManager.persist(feature);
+            } else {
+                this.updateAddress(feature, dto);
+            }
+        }
+        municipality.markFeaturesLoaded(Instant.now());
     }
 
-    public Integer getNumeroDeDirecciones(String municipio) {
-        return this.cartoCiudadClient.getNumeroDeDirecciones(municipio);
-    }
-    public void setEstacionDtoRequest(String municipio, String nombre, Integer numero, Integer capacidad) {
-        if (capacidad == null || capacidad < 1) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La capacidad debe ser de al menos una bicicleta");
+    private void updateAddress(Feature feature, FeatureDto dto) {
+        var properties = dto.properties();
+        var geometry = dto.geometry();
+        List<Double> coordinates = geometry == null ? null : geometry.coordinates();
+        if (geometry == null || !"Point".equals(geometry.type()) || coordinates == null || coordinates.size() < 2
+                || !isCoordinate(coordinates.get(0), 180) || !isCoordinate(coordinates.get(1), 90)) {
+            throw new RestClientException("IDEE devolvió una dirección sin coordenadas válidas.");
         }
-        Municipio m = this.dao.findByName(municipio);
-        if (m == null)
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Municipio no encontrado: " + municipio);
-        Feature feature = this.featureDao.findByMunicipioAndNameAndNumber(m, nombre, String.valueOf(numero));
-        if (feature == null)
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Dirección no encontrada: " + nombre + " en " + municipio);
-
-        feature.setCapacidad(capacidad);
-        this.featureDao.save(feature);
-    }
-
-    public FeatureResponseDto setEstacionDesdeMapa(
-            String municipio, Double latitud, Double longitud, Integer capacidad) {
-        if (latitud == null || longitud == null || !Double.isFinite(latitud) || !Double.isFinite(longitud)
-                || latitud < -90 || latitud > 90 || longitud < -180 || longitud > 180) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Las coordenadas no son válidas");
+        feature.setLongitude(coordinates.get(0));
+        feature.setLatitude(coordinates.get(1));
+        feature.setName(properties.componentThoroughfareName());
+        String number = properties.locatorDesignatorAddressNumber();
+        String extension = properties.numberExtension();
+        if (extension != null && !extension.isBlank()) {
+            number = number == null ? extension.strip() : number + " " + extension.strip();
         }
-        if (capacidad == null || capacidad < 1) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La capacidad debe ser de al menos una bicicleta");
-        }
-
-        Municipio municipioEntity = this.dao.findByName(municipio);
-        if (municipioEntity == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Municipio no encontrado: " + municipio);
-        }
-
-        Feature feature = new Feature();
-        feature.setMunicipio(municipioEntity);
-        feature.setName("Punto seleccionado en el mapa");
-        feature.setLatitude(latitud);
-        feature.setLongitude(longitud);
-        feature.setCapacidad(capacidad);
-        Feature savedFeature = this.featureDao.saveAndFlush(feature);
-        return this.toFeatureResponse(savedFeature);
-    }
-    public List<Feature> getFeatures(String municipio) {
-        Municipio m = this.dao.findByName(municipio);
-        if (m == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Municipio no encontrado: " + municipio);
-        }
-
-        return this.featureDao.findAllByMunicipioOrderByName(m);
+        feature.setNumber(number);
+        feature.setZipCode(properties.postalCode());
+        feature.markIdeeVerified();
     }
 
-    public List<FeatureResponseDto> getEstaciones(String municipio) {
-        Municipio m = this.dao.findByName(municipio);
-        if (m == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Municipio no encontrado: " + municipio);
-        }
+    private boolean isCoordinate(Double coordinate, double limit) {
+        return coordinate != null && Double.isFinite(coordinate) && Math.abs(coordinate) <= limit;
+    }
 
-        return this.featureDao.findAllByMunicipioAndCapacidadIsNotNullOrderByNameAsc(m).stream()
-                .map(this::toFeatureResponse)
+    public int getNumeroDeDirecciones(String municipality) {
+        return this.cartoCiudadClient.getNumeroDeDirecciones(municipality);
+    }
+
+    public EstadoMunicipio estado(String name) {
+        Municipio municipality = this.municipioDao.findByNameIgnoreCase(name);
+        if (municipality == null || !municipality.hasLoadedFeatures()) {
+            return new EstadoMunicipio(false, 0);
+        }
+        return new EstadoMunicipio(true, this.featureDao.countByMunicipioAndIdeeVerifiedTrue(municipality));
+    }
+
+    public PaginaPuntos getFeatures(String name, String query, int page, int size) {
+        Municipio municipality = this.requireLoaded(name);
+        var pageable = PageRequest.of(page, size, Sort.by("name", "number", "id"));
+        Page<Feature> points = query.isBlank()
+                ? this.featureDao.findByMunicipioAndIdeeVerifiedTrue(municipality, pageable)
+                : this.featureDao.findByStreet(municipality, query.strip(), pageable);
+        return new PaginaPuntos(points.map(this::toFeatureResponse).getContent(), page,
+                points.getTotalPages(), points.getTotalElements());
+    }
+
+    @Transactional
+    public FeatureResponseDto setEstacion(String name, String pointId, int capacity) {
+        Municipio municipality = this.requireLoaded(name);
+        Feature feature = this.featureDao.findByIdAndMunicipioAndIdeeVerifiedTrue(pointId, municipality)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Ese punto de interés no está cargado en tu municipio."));
+        if (feature.getCapacidad() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya hay una estación en ese punto de interés.");
+        }
+        feature.setCapacidad(capacity);
+        return this.toFeatureResponse(feature, 0L, 0L);
+    }
+
+    @Transactional(readOnly = true)
+    public List<FeatureResponseDto> getEstaciones(String name) {
+        Municipio municipality = this.requireLoaded(name);
+        var occupancy = this.vehiculoDao.countStationOccupancy(municipality).stream()
+                .collect(Collectors.toMap(OcupacionEstacion::getEstacionId, OcupacionEstacion::getOcupadas));
+        var reserved = this.alquilerDao.countDestinationReservations(municipality).stream()
+                .collect(Collectors.toMap(OcupacionEstacion::getEstacionId, OcupacionEstacion::getOcupadas));
+        return this.featureDao.findAllByMunicipioAndIdeeVerifiedTrueAndCapacidadIsNotNullOrderByNameAsc(municipality)
+                .stream().map(station -> this.toFeatureResponse(station, occupancy.getOrDefault(station.getId(), 0L),
+                        reserved.getOrDefault(station.getId(), 0L)))
                 .toList();
     }
 
+    Municipio requireLoaded(String name) {
+        Municipio municipality = this.municipioDao.findByNameIgnoreCase(name);
+        if (municipality == null || !municipality.hasLoadedFeatures()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Primero debes cargar los puntos de interés del municipio.");
+        }
+        return municipality;
+    }
+
+    private ResponseStatusException alreadyLoaded() {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "Los puntos de interés del municipio ya están cargados.");
+    }
+
     private FeatureResponseDto toFeatureResponse(Feature feature) {
-        return new FeatureResponseDto(
-                feature.getId(),
-                feature.getName(),
-                feature.getNumber(),
-                feature.getCapacidad(),
-                feature.getLatitude(),
-                feature.getLongitude());
+        return this.toFeatureResponse(feature, null, null);
+    }
+
+    private FeatureResponseDto toFeatureResponse(Feature feature, Long occupancy, Long reserved) {
+        return new FeatureResponseDto(feature.getId(), feature.getName(), feature.getNumber(), feature.getCapacidad(),
+                feature.getLatitude(), feature.getLongitude(), occupancy, reserved);
     }
 }

@@ -1,35 +1,105 @@
-<section class="feature-panel">
+<section class="feature-panel" aria-labelledby="municipality-title">
   <header class="feature-heading">
-    <p class="eyebrow">Infraestructura</p>
-    <h2>Ubicar estación</h2>
-    <p>Registra una estación en una dirección cargada previamente en el servicio de alquileres.</p>
+    <h2 id="municipality-title">{{ soloCarga ? 'Cargar municipio' : 'Ubicar estación' }}</h2>
+    @if (session$ | async; as session) {
+      <p>{{ session.municipio }}</p>
+    }
   </header>
 
-  <form class="station-form" (ngSubmit)="ubicarEstacion()">
-    <label for="station-city">Municipio</label>
-    <input id="station-city" name="municipio" [(ngModel)]="municipio" required>
-
-    <label for="station-street">Calle o vía</label>
-    <input id="station-street" name="nombre" [(ngModel)]="nombre" required>
-
-    <label for="station-number">Número</label>
-    <input id="station-number" name="numero" type="number" min="0" step="1" [(ngModel)]="numero" required>
-
-    <label for="station-capacity">Capacidad</label>
-    <input id="station-capacity" name="capacidad" type="number" min="1" step="1" [(ngModel)]="capacidad" required>
-
-    <button type="submit" class="action-button" [disabled]="isSubmitting">
-      {{ isSubmitting ? 'Guardando…' : 'Ubicar estación' }}
-    </button>
-  </form>
-
-  <p class="backend-note">
-    El municipio y la dirección deben existir previamente en bealquileres.
-  </p>
-  @if (successMessage) {
-    <p class="success-message" role="status">{{ successMessage }}</p>
+  @if (errorMessage()) {
+    <p class="error-message" role="alert">{{ errorMessage() }}</p>
   }
-  @if (errorMessage) {
-    <p class="error-message" role="alert">{{ errorMessage }}</p>
+  @if (operacion() === 'estado') {
+    <p role="status">Consultando municipio…</p>
+  }
+
+  @if (estado(); as municipio) {
+    @if (!municipio.cargado) {
+      @if (soloCarga) {
+        <p>Carga los puntos de interés de IDEE para poder ubicar estaciones.</p>
+        <button class="action-button" type="button" (click)="cargarMunicipio()" [disabled]="operacion() !== null">
+          {{ operacion() === 'cargar' ? 'Cargando puntos…' : 'Cargar municipio' }}
+        </button>
+      } @else {
+        <p>Usa «Cargar municipio» en el menú para obtener los puntos de interés.</p>
+      }
+      @if (errorMessage()) {
+        <button class="secondary-button" type="button" (click)="consultarEstado()">Actualizar estado</button>
+      }
+    } @else {
+      <p>{{ municipio.totalPuntos }} puntos de interés cargados.</p>
+      @if (!soloCarga) {
+        <button class="secondary-button" type="button" (click)="verEstaciones.set(!verEstaciones())">
+          {{ verEstaciones() ? 'Volver a los puntos de interés' : 'Ver estaciones existentes' }}
+        </button>
+        @if (verEstaciones()) {
+          <app-ubicar-estaciones></app-ubicar-estaciones>
+        } @else {
+          <form class="search-form" (ngSubmit)="buscarPuntos()">
+            <label for="point-search">Buscar por calle</label>
+            <div class="search-controls">
+              <input id="point-search" type="search" name="busqueda" [(ngModel)]="busqueda" maxlength="120">
+              <button class="action-button" type="submit" [disabled]="operacion() !== null">Buscar</button>
+            </div>
+          </form>
+
+          @if (operacion() === 'buscar') {
+            <p role="status">Consultando puntos…</p>
+          }
+          @if (pagina(); as resultados) {
+            @if (resultados.puntos.length === 0) {
+              <p>No hay puntos de interés para esta búsqueda.</p>
+            } @else {
+              <div class="point-picker">
+                <ul class="point-list" aria-label="Puntos de interés">
+                  @for (point of resultados.puntos; track point.id) {
+                    <li>
+                      <button type="button"
+                        [attr.aria-pressed]="seleccionado()?.id === point.id"
+                        [disabled]="operacion() !== null || point.capacidad !== null"
+                        (click)="seleccionarPunto(point)">
+                        {{ point.nombre || 'Punto sin nombre' }} {{ point.numero }}
+                        @if (point.capacidad !== null) {
+                          <span>Estación de {{ point.capacidad }} bicicletas</span>
+                        }
+                      </button>
+                    </li>
+                  }
+                </ul>
+                <app-consultar-mapa [puntos]="resultados.puntos"
+                  [seleccionadoId]="seleccionado()?.id ?? null" (puntoSeleccionado)="seleccionarPunto($event)">
+                </app-consultar-mapa>
+              </div>
+              @if (resultados.totalPaginas > 1) {
+                <nav class="pagination" aria-label="Páginas de puntos de interés">
+                  <button type="button" [disabled]="operacion() !== null || resultados.pagina === 0"
+                    (click)="verPagina(resultados.pagina - 1)">Anterior</button>
+                  <span>{{ resultados.pagina + 1 }} de {{ resultados.totalPaginas }}</span>
+                  <button type="button" [disabled]="operacion() !== null || resultados.pagina + 1 >= resultados.totalPaginas"
+                    (click)="verPagina(resultados.pagina + 1)">Siguiente</button>
+                </nav>
+              }
+            }
+          }
+
+          @if (seleccionado(); as point) {
+            <form class="station-form" (ngSubmit)="ubicarEstacion()" novalidate>
+              <p><strong>Punto seleccionado</strong> {{ point.nombre || 'Punto sin nombre' }} {{ point.numero }}</p>
+              <label for="station-capacity">Capacidad en bicicletas</label>
+              <input id="station-capacity" name="capacidad" type="number" min="1" max="2147483647" step="1"
+                [(ngModel)]="capacidad" required>
+              <button type="submit" class="action-button" [disabled]="operacion() !== null || capacidad === null">
+                {{ operacion() === 'guardar' ? 'Guardando…' : 'Ubicar estación' }}
+              </button>
+            </form>
+          }
+        }
+      }
+      @if (successMessage()) {
+        <p class="success-message" role="status">{{ successMessage() }}</p>
+      }
+    }
+  } @else if (errorMessage()) {
+    <button class="secondary-button" type="button" (click)="consultarEstado()">Reintentar</button>
   }
 </section>

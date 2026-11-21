@@ -32,7 +32,7 @@ export class UbicarEstaciones implements OnInit {
       }
 
       this.municipio = session.municipio;
-      this.municipioService.getEstaciones(this.municipio).subscribe({
+      this.municipioService.getEstaciones().subscribe({
         next: (features) => {
           this.features = features;
           this.isLoading = false;

@@ -18,53 +18,19 @@
   line-height: 1.6;
 }
 
-.map-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 9px;
-  margin-bottom: 14px;
-}
-
-.map-controls label {
-  color: #344258;
-  font-weight: 650;
-}
-
-.map-controls select {
-  min-height: 42px;
-  max-width: 100%;
-  padding: 8px 32px 8px 10px;
-  border: 1px solid #dce3ec;
-  border-radius: 9px;
-  background: #fff;
-  color: #344258;
-}
-
-.action-button,
 .secondary-button {
-  min-height: 42px;
-  padding: 9px 12px;
-  border: 0;
-  border-radius: 9px;
+  margin-left: 7px;
+  padding: 5px 8px;
+  border-radius: 6px;
   cursor: pointer;
   font: inherit;
   font-size: .86rem;
   font-weight: 650;
-}
-
-.action-button {
-  background: #2867bd;
-  color: #fff;
-}
-
-.secondary-button {
   border: 1px solid #dce3ec;
   background: #fff;
   color: #344258;
 }
 
-.action-button:disabled,
 .secondary-button:disabled {
   cursor: wait;
   opacity: .65;
@@ -123,16 +89,6 @@ td {
   font-size: .83rem;
 }
 
-.vehicle-row {
-  cursor: pointer;
-}
-
-.vehicle-row:hover,
-.vehicle-row:focus {
-  background: #f2f7ff;
-  outline: none;
-}
-
 .empty-state {
   padding: 24px;
   text-align: center;
@@ -140,26 +96,6 @@ td {
 
 .loading-message {
   color: #52647c;
-}
-
-:host ::ng-deep .bicycle-marker {
-  border: 0;
-  background: transparent;
-  font-size: 26px;
-  text-align: center;
-}
-
-:host ::ng-deep .bicycle-marker-content {
-  display: grid;
-  justify-items: center;
-}
-
-:host ::ng-deep .bicycle-label {
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: white;
-  color: #26364b;
-  font-size: 10px;
 }
 
 @media (max-width: 600px) {

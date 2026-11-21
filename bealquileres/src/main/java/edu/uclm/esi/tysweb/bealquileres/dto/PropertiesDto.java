@@ -7,5 +7,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 public record PropertiesDto(
         @JsonProperty("component_ThoroughfareName") String componentThoroughfareName,
         @JsonProperty("locator_designator_addressNumber") String locatorDesignatorAddressNumber,
-        @JsonProperty("component_PostalDescriptor") String componenPostalDescriptor) {
+        @JsonProperty("locator_designator_addressNumberExtension") String numberExtension,
+        @JsonProperty("component_PostalDescriptor") String postalCode,
+        @JsonProperty("component_AdminUnitName_4") String municipality,
+        @JsonProperty("component_AdminUnitName_3") String province) {
 }

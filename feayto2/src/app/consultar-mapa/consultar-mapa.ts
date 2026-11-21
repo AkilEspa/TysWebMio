@@ -1,51 +1,26 @@
-import { CommonModule, DecimalPipe } from '@angular/common';
 import {
-  AfterViewInit,
-  ChangeDetectorRef,
-  Component,
-  ElementRef,
-  EventEmitter,
-  OnDestroy,
-  Output,
-  ViewChild,
-  inject,
+  AfterViewInit, Component, ElementRef, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges, ViewChild,
 } from '@angular/core';
-import { FormsModule } from '@angular/forms';
-import { HttpErrorResponse } from '@angular/common/http';
 import * as L from 'leaflet';
-import { MunicipioService } from '../services/municipio.service';
-import { Usuario } from '../services/usuario';
-
-export interface CoordenadasMapa {
-  latitud: number;
-  longitud: number;
-}
+import { Feature } from '../services/municipio.service';
 
 @Component({
-  imports: [CommonModule, DecimalPipe, FormsModule],
   selector: 'app-consultar-mapa',
   styleUrl: './consultar-mapa.css',
   templateUrl: './consultar-mapa.html',
   standalone: true,
 })
-export class ConsultarMapa implements AfterViewInit, OnDestroy {
+export class ConsultarMapa implements AfterViewInit, OnChanges, OnDestroy {
   @ViewChild('mapContainer', { static: true })
   private readonly mapContainer!: ElementRef<HTMLDivElement>;
 
-  @Output() readonly coordenadasSeleccionadas = new EventEmitter<CoordenadasMapa>();
+  @Input() puntos: Feature[] = [];
+  @Input() seleccionadoId: string | null = null;
+  @Output() readonly puntoSeleccionado = new EventEmitter<Feature>();
 
-  private readonly cdr = inject(ChangeDetectorRef);
-  private readonly municipioService = inject(MunicipioService);
-  private readonly usuario = inject(Usuario);
   private map?: L.Map;
-  private marker?: L.CircleMarker;
-
-  readonly session$ = this.usuario.session$;
-  coordenadas: CoordenadasMapa | null = null;
-  capacidad = 10;
-  isSavingStation = false;
-  errorMessage = '';
-  successMessage = '';
+  private layer?: L.LayerGroup;
+  private markers = new Map<string, { point: Feature; marker: L.CircleMarker }>();
 
   ngAfterViewInit(): void {
     this.map = L.map(this.mapContainer.nativeElement).setView([38.984, -3.928], 7);
@@ -53,70 +28,58 @@ export class ConsultarMapa implements AfterViewInit, OnDestroy {
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap contributors',
     }).addTo(this.map);
-
-    this.map.on('click', (event: L.LeafletMouseEvent) => {
-      const { lat, lng } = event.latlng;
-      const coordenadas = { latitud: lat, longitud: lng };
-      this.coordenadas = coordenadas;
-      this.errorMessage = '';
-      this.successMessage = '';
-      this.marker?.remove();
-      this.marker = L.circleMarker(event.latlng, {
-        radius: 8,
-        color: '#fff',
-        weight: 2,
-        fillColor: '#2867bd',
-        fillOpacity: 1,
-      }).addTo(this.map!);
-      this.coordenadasSeleccionadas.emit(coordenadas);
-      this.cdr.markForCheck();
-    });
-
-    setTimeout(() => this.map?.invalidateSize());
+    this.layer = L.layerGroup().addTo(this.map);
+    this.drawPoints();
   }
 
-  anadirEstacion(): void {
-    if (!this.coordenadas || this.isSavingStation) {
-      return;
+  ngOnChanges(changes: SimpleChanges): void {
+    if (changes['puntos']) {
+      this.drawPoints();
+    } else if (changes['seleccionadoId']) {
+      this.updateSelection();
     }
-    if (!Number.isInteger(this.capacidad) || this.capacidad < 1) {
-      this.errorMessage = 'Indica una capacidad de al menos una bicicleta.';
-      this.successMessage = '';
-      return;
-    }
-
-    this.isSavingStation = true;
-    this.errorMessage = '';
-    this.successMessage = '';
-    this.municipioService.setEstacionMapa({
-      ...this.coordenadas,
-      capacidad: this.capacidad,
-    }).subscribe({
-      next: (feature) => {
-        this.successMessage = `Estación guardada en la base de datos (ID: ${feature.id}).`;
-        if (this.marker) {
-          this.marker.setStyle({ fillColor: '#198754' });
-        }
-        this.isSavingStation = false;
-        this.cdr.markForCheck();
-      },
-      error: (error: HttpErrorResponse) => {
-        this.errorMessage = this.readError(error);
-        this.isSavingStation = false;
-        this.cdr.markForCheck();
-      },
-    });
   }
 
   ngOnDestroy(): void {
     this.map?.remove();
   }
 
-  private readError(error: HttpErrorResponse): string {
-    if (typeof error.error === 'string') {
-      return error.error;
+  private drawPoints(): void {
+    const layer = this.layer;
+    if (!layer || !this.map) return;
+
+    layer.clearLayers();
+    this.markers.clear();
+    const bounds = L.latLngBounds([]);
+    for (const point of this.puntos) {
+      const position = L.latLng(point.latitud, point.longitud);
+      const marker = L.circleMarker(position, {
+        radius: 6,
+        weight: 2,
+        color: '#fff',
+        fillOpacity: 1,
+      }).addTo(layer);
+      const label = document.createElement('span');
+      label.textContent = [point.nombre || 'Punto sin nombre', point.numero].filter(Boolean).join(' ');
+      marker.bindTooltip(label);
+      if (point.capacidad === null) {
+        marker.on('click', () => this.puntoSeleccionado.emit(point));
+      }
+      this.markers.set(point.id, { point, marker });
+      bounds.extend(position);
     }
-    return error.error?.detail ?? error.error?.message
-      ?? 'No se pudo añadir la estación. Comprueba que has iniciado sesión y que tu municipio está registrado.';
+    if (bounds.isValid()) {
+      this.map.fitBounds(bounds, { padding: [18, 18], maxZoom: 17 });
+    }
+    this.updateSelection();
+  }
+
+  private updateSelection(): void {
+    for (const { point, marker } of this.markers.values()) {
+      const selected = point.id === this.seleccionadoId;
+      marker.setRadius(selected ? 10 : 6);
+      marker.setStyle({ fillColor: selected ? '#b05b00' : point.capacidad === null ? '#2867bd' : '#198754' });
+      if (selected) marker.bringToFront();
+    }
   }
 }

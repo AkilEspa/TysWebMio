@@ -6,5 +6,7 @@ public record FeatureResponseDto(
         String numero,
         Integer capacidad,
         Double latitud,
-        Double longitud) {
+        Double longitud,
+        Long ocupadas,
+        Long reservadas) {
 }

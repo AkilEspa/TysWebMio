@@ -18,6 +18,7 @@
         {{ isSubmitting ? 'Iniciando sesión...' : 'Iniciar sesión' }}
       </button>
     </form>
+    <p><a routerLink="/recuperar-contrasena">¿Has olvidado la contraseña?</a></p>
   } @else {
     <p class="eyebrow">Protege tu cuenta</p>
     <h1>{{ twoFactorStep === 'setup' ? 'Activa el doble factor' : 'Verificación adicional' }}</h1>

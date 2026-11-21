@@ -33,6 +33,7 @@ export interface SessionUser {
 interface SessionResponse {
     nombre: string;
     municipio: string;
+    role: 'MUNICIPAL' | 'CITIZEN';
 }
 
 export interface Verify2FARequest extends LoginRequest {
@@ -55,7 +56,9 @@ export class Usuario {
     }
 
     login(request: LoginRequest) {
-        return this.http.post<LoginResponse>(`${this.apiUrl}/login`, request, { withCredentials: true })
+        return this.http.post<LoginResponse>(`${this.apiUrl}/login`, request, {
+            withCredentials: true, params: { portal: 'MUNICIPAL' },
+        })
             .pipe(tap((response) => {
                 if (response.status === 'AUTHENTICATED') {
                     this.sessionRequest = null;
@@ -64,7 +67,9 @@ export class Usuario {
     }
 
     verify2FACode(request: Verify2FARequest) {
-        return this.http.post<LoginResponse>(`${this.apiUrl}/verify2FACode`, request, { withCredentials: true })
+        return this.http.post<LoginResponse>(`${this.apiUrl}/verify2FACode`, request, {
+            withCredentials: true, params: { portal: 'MUNICIPAL' },
+        })
             .pipe(tap((response) => {
                 if (response.status === 'AUTHENTICATED') {
                     this.sessionRequest = null;
@@ -78,7 +83,9 @@ export class Usuario {
             this.sessionRequest = this.http.get<SessionResponse>(`${this.apiUrl}/validateSession`, {
                 withCredentials: true,
             }).pipe(
-                map((response) => ({ nombre: response.nombre, municipio: response.municipio })),
+                map((response) => response.role === 'MUNICIPAL'
+                    ? { nombre: response.nombre, municipio: response.municipio }
+                    : null),
                 catchError((error: { status?: number }) => error.status === 401
                     ? of(null)
                     : throwError(() => error)),
@@ -106,5 +113,13 @@ export class Usuario {
             params: { token },
             responseType: 'text',
         });
+    }
+
+    requestPasswordRecovery(email: string) {
+        return this.http.post<void>(`${this.apiUrl}/solicitar-contrasena`, { email });
+    }
+
+    resetPassword(token: string, password: string, confirmPassword: string) {
+        return this.http.post<void>(`${this.apiUrl}/restablecer-contrasena`, { token, password, confirmPassword });
     }
 }

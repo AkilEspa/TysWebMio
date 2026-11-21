@@ -1,5 +1,9 @@
 package edu.uclm.esi.tysweb.simulador.services;
 
+import java.time.Duration;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
@@ -14,9 +18,15 @@ public class CartoCiudadRouteClient {
 
         private final RestClient restClient;
 
-        public CartoCiudadRouteClient() {
+        public CartoCiudadRouteClient(
+                        @Value("${app.http.connect-timeout}") Duration connectTimeout,
+                        @Value("${app.http.read-timeout}") Duration readTimeout) {
+                var factory = new SimpleClientHttpRequestFactory();
+                factory.setConnectTimeout(connectTimeout);
+                factory.setReadTimeout(readTimeout);
                 this.restClient = RestClient.builder()
                                 .baseUrl("https://www.cartociudad.es")
+                                .requestFactory(factory)
                                 .build();
         }
 

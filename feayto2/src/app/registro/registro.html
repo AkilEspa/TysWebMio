@@ -75,16 +75,16 @@
       </div>
     </div>
 
-    @if (successMessage) {
-      <p class="success-message" role="status">{{ successMessage }}</p>
+    @if (successMessage()) {
+      <p class="success-message" role="status">{{ successMessage() }}</p>
     }
 
-    @if (errorMessage) {
-      <p class="error-message" role="alert">{{ errorMessage }}</p>
+    @if (errorMessage()) {
+      <p class="error-message" role="alert">{{ errorMessage() }}</p>
     }
 
-    <button type="submit" class="btn-submit" [disabled]="isSubmitting">
-      @if (isSubmitting) {
+    <button type="submit" class="btn-submit" [disabled]="isSubmitting()">
+      @if (isSubmitting()) {
         <span class="spinner" role="status" aria-label="Enviando registro"></span>
       } @else {
         <span>Crear cuenta municipal</span>

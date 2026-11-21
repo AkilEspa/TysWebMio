@@ -45,7 +45,7 @@ describe('UbicarEstaciones', () => {
   it('loads and displays the stations for the signed-in municipality', () => {
     fixture.detectChanges();
 
-    expect(getEstaciones).toHaveBeenCalledWith('Ciudad Real');
+    expect(getEstaciones).toHaveBeenCalledWith();
     expect(fixture.nativeElement.textContent).toContain('Estaciones de Ciudad Real');
     expect(fixture.nativeElement.textContent.replace(/\s+/g, ' ')).toContain('Plaza Mayor 1');
     expect(fixture.nativeElement.textContent).toContain('12 bicicletas');

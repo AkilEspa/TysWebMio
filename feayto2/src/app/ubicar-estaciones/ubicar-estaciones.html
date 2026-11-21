@@ -2,7 +2,7 @@
   <header class="feature-heading">
     <p class="eyebrow">Infraestructura</p>
     <h2 id="stations-title">Estaciones de {{ municipio }}</h2>
-    <p>Consulta las estaciones ubicadas en tu municipio y su capacidad.</p>
+    <p>Consulta las plazas ocupadas y la capacidad de cada estación.</p>
   </header>
 
   @if (isLoading) {
@@ -17,17 +17,15 @@
       <table>
         <thead>
           <tr>
-            <th scope="col">Id</th>
             <th scope="col">Dirección</th>
-            <th scope="col">Capacidad</th>
+            <th scope="col">Ocupación</th>
           </tr>
         </thead>
         <tbody>
           @for (feature of features; track feature.id) {
             <tr>
-              <td>{{ feature.id }}</td>
               <td>
-                {{ feature.nombre }}
+                {{ feature.nombre || 'Punto sin nombre' }}
                 @if (feature.numero) {
                   {{ feature.numero }}
                 }
@@ -37,11 +35,14 @@
                   </span>
                 }
               </td>
-              <td>{{ feature.capacidad }} bicicletas</td>
+              <td>
+                {{ feature.ocupadas ?? 0 }} de {{ feature.capacidad }} bicicletas
+                @if (feature.reservadas) { · {{ feature.reservadas }} plazas reservadas }
+              </td>
             </tr>
           } @empty {
             <tr>
-              <td colspan="3" class="empty-state">Todavía no hay estaciones ubicadas en este municipio.</td>
+              <td colspan="2" class="empty-state">Todavía no hay estaciones ubicadas en este municipio.</td>
             </tr>
           }
         </tbody>

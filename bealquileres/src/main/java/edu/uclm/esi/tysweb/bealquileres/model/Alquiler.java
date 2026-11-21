@@ -26,20 +26,36 @@ public class Alquiler {
     @Column(nullable = false)
     private String emailUsuario;
 
-    @Column(nullable = false, unique = true)
+    @Column(unique = true)
     private String paymentIntentId;
 
-    @Column(nullable = false)
     private Integer horas;
 
-    @Column(nullable = false)
     private Long importeCentimos;
 
     @Column(nullable = false)
     private LocalDateTime horaInicio;
 
-    @Column(nullable = false)
     private LocalDateTime horaFin;
+
+    @Column(length = 36, unique = true)
+    private String requestId;
+
+    @Column(unique = true)
+    private String activeCitizen;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    private Feature estacionOrigen;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    private Feature estacionDestino;
+
+    private Boolean simulacionIniciada;
+    private Double metrosSimulados;
+    private Double velocidadSimulada;
+
+    @Column(length = 250)
+    private String direccionSimulada;
 
     protected Alquiler() {
     }
@@ -62,6 +78,64 @@ public class Alquiler {
 
     public Long getId() {
         return id;
+    }
+
+    public Alquiler(Vehiculo vehiculo, String citizen, String requestId, Feature origin, Feature destination,
+            LocalDateTime now) {
+        this.vehiculo = vehiculo;
+        this.emailUsuario = citizen;
+        this.activeCitizen = citizen;
+        this.requestId = requestId;
+        this.estacionOrigen = origin;
+        this.estacionDestino = destination;
+        this.horaInicio = now;
+        this.simulacionIniciada = false;
+    }
+
+    public Feature getEstacionOrigen() {
+        return estacionOrigen;
+    }
+
+    public Feature getEstacionDestino() {
+        return estacionDestino;
+    }
+
+    public boolean isOpen(LocalDateTime now) {
+        return this.horaFin == null || (this.requestId == null && this.horaFin.isAfter(now));
+    }
+
+    public boolean hasPendingSimulation() {
+        return this.requestId != null && this.horaFin == null && Boolean.FALSE.equals(this.simulacionIniciada);
+    }
+
+    public void markSimulationStarted() {
+        this.simulacionIniciada = true;
+    }
+
+    public void registrarDevolucion(LocalDateTime hora) {
+        if (this.horaFin == null) {
+            this.horaFin = hora;
+            this.activeCitizen = null;
+        }
+    }
+
+    public double getMetrosSimulados() {
+        return this.metrosSimulados == null ? 0 : this.metrosSimulados;
+    }
+
+    public Double getVelocidadSimulada() {
+        return this.velocidadSimulada;
+    }
+
+    public String getDireccionSimulada() {
+        return this.direccionSimulada;
+    }
+
+    public void registrarProgreso(double metros, double velocidad, String direccion) {
+        this.metrosSimulados = metros;
+        this.velocidadSimulada = velocidad;
+        this.direccionSimulada = direccion;
+        this.markSimulationStarted();
     }
 
     public Vehiculo getVehiculo() {

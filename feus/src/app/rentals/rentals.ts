@@ -1,231 +1,138 @@
-import { AsyncPipe, CurrencyPipe, DatePipe, DecimalPipe } from '@angular/common';
+import { DatePipe, DecimalPipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { AfterViewInit, ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
+import { Component, DestroyRef, OnInit, ViewChild, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { environment } from '../../environments/environment';
-import { PaymentService, RentalPaymentIntent } from '../services/payments';
-import { AvailableVehicle, Rental, RentalsService } from '../services/rentals';
-import { Usuario } from '../services/usuario';
-
-interface StripeCardChangeEvent {
-  complete: boolean;
-  error?: { message: string };
-}
-
-interface StripeCardElement {
-  mount(element: HTMLElement): void;
-  unmount(): void;
-  on(event: 'change', handler: (event: StripeCardChangeEvent) => void): void;
-}
-
-interface StripeClient {
-  elements(): { create(type: 'card'): StripeCardElement };
-  confirmCardPayment(
-    clientSecret: string,
-    paymentData: { payment_method: { card: StripeCardElement } },
-  ): Promise<{ error?: { message: string }; paymentIntent?: { status: string } }>;
-}
-
-declare const Stripe: (publishableKey: string) => StripeClient;
+import { EMPTY, catchError, exhaustMap, filter, firstValueFrom, interval } from 'rxjs';
+import { RentalAccessComponent } from '../rental-access/rental-access';
+import { RentalAccess } from '../services/payments';
+import { CreateRentalRequest, Position, Rental, RentalsService, StationAvailability } from '../services/rentals';
 
 @Component({
   selector: 'app-rentals',
   standalone: true,
-  imports: [FormsModule, CurrencyPipe, DatePipe, DecimalPipe, AsyncPipe],
+  imports: [FormsModule, DatePipe, DecimalPipe, RentalAccessComponent],
   templateUrl: './rentals.html',
   styleUrl: './rentals.scss',
 })
-export class RentalsComponent implements OnInit, AfterViewInit, OnDestroy {
-  @ViewChild('cardElement')
-  private cardElement?: ElementRef<HTMLDivElement>;
+export class RentalsComponent implements OnInit {
+  @ViewChild(RentalAccessComponent) private fee?: RentalAccessComponent;
 
   private readonly rentalsService = inject(RentalsService);
-  private readonly paymentService = inject(PaymentService);
-  readonly session$ = inject(Usuario).session$;
-  private readonly cdr = inject(ChangeDetectorRef);
-  private stripe?: StripeClient;
-  private card?: StripeCardElement;
-  private mountedCardElement?: HTMLDivElement;
+  private readonly destroyRef = inject(DestroyRef);
+  private position?: Position;
 
-  vehicles: AvailableVehicle[] = [];
-  rentals: Rental[] = [];
-  selectedVehicleId: number | null = null;
-  hours = 1;
-  checkout: RentalPaymentIntent | null = null;
-  cardComplete = false;
-  isLoading = false;
-  isPreparingPayment = false;
-  isPaying = false;
-  errorMessage = '';
-  successMessage = '';
-  cardError = '';
+  readonly access = signal<RentalAccess | null>(null);
+  readonly locating = signal(false);
+  readonly renting = signal(false);
+  readonly availability = signal<StationAvailability | null>(null);
+  readonly rentals = signal<Rental[] | null>(null);
+  readonly activeRental = computed(() => this.rentals()?.find((rental) => rental.state !== 'ENDED'));
+  readonly rentalError = signal('');
+  readonly historyError = signal('');
+  readonly pendingAttempt = signal<CreateRentalRequest | null>(null);
+
+  useTestCoordinates = false;
+  latitude: number | null = null;
+  longitude: number | null = null;
 
   ngOnInit(): void {
-    this.loadData();
+    void this.loadHistory();
+    interval(5000).pipe(
+      filter(() => !!this.activeRental()),
+      exhaustMap(() => this.rentalsService.getMyRentals().pipe(catchError(() => EMPTY))),
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe((rentals) => this.rentals.set(rentals));
   }
 
-  ngAfterViewInit(): void {
-    if (!environment.stripePublishableKey) {
-      this.errorMessage = 'Falta configurar la clave pública de Stripe.';
-    }
-  }
-
-  ngOnDestroy(): void {
-    this.card?.unmount();
-  }
-
-  chooseVehicle(vehicle: AvailableVehicle): void {
-    if (this.isPreparingPayment || this.isPaying) return;
-    this.selectedVehicleId = vehicle.id;
-    this.checkout = null;
-    this.cardComplete = false;
-    this.cardError = '';
-    this.errorMessage = '';
-    this.successMessage = '';
-  }
-
-  startCheckout(): void {
-    if (this.isPreparingPayment || this.isPaying) return;
-    if (!this.selectedVehicleId || !Number.isInteger(this.hours) || this.hours < 1 || this.hours > 168) {
-      this.errorMessage = 'Selecciona un vehículo y una duración entre 1 y 168 horas.';
+  async searchStation(): Promise<void> {
+    this.rentalError.set('');
+    this.availability.set(null);
+    this.position = undefined;
+    const test = this.useTestCoordinates ? this.readTestPosition() : undefined;
+    if (this.useTestCoordinates && !test) {
+      this.rentalError.set('Introduce una latitud entre −90 y 90 y una longitud entre −180 y 180.');
       return;
     }
-
-    this.errorMessage = '';
-    this.successMessage = '';
-    this.checkout = null;
-    this.isPreparingPayment = true;
-    this.paymentService.createRentalIntent(this.selectedVehicleId, this.hours).subscribe({
-      next: (intent) => {
-        this.checkout = intent;
-        this.isPreparingPayment = false;
-        this.cdr.detectChanges();
-        this.mountCardElement();
-      },
-      error: (error: HttpErrorResponse) => {
-        this.isPreparingPayment = false;
-        this.errorMessage = this.readError(error, 'No se pudo preparar el pago.');
-      },
-    });
-  }
-
-  async payAndRent(): Promise<void> {
-    if (!this.checkout || !this.stripe || !this.card || !this.selectedVehicleId) {
-      this.errorMessage = 'Prepara el alquiler antes de introducir los datos de pago.';
-      return;
-    }
-
-    const intent = this.checkout;
-    const vehicleId = this.selectedVehicleId;
-    const hours = this.hours;
-    this.isPaying = true;
-    this.errorMessage = '';
-    this.successMessage = '';
-
-    let result: Awaited<ReturnType<StripeClient['confirmCardPayment']>>;
+    this.locating.set(true);
     try {
-      result = await this.stripe.confirmCardPayment(intent.clientSecret, {
-        payment_method: { card: this.card },
-      });
-      if (result.error) {
-        this.errorMessage = result.error.message;
-        this.isPaying = false;
+      const current = await this.browserPosition().catch(() => null);
+      this.position = test ?? current ?? undefined;
+      if (!this.position) {
+        this.rentalError.set('No se pudo obtener la ubicación. Revisa el permiso de geolocalización del navegador.');
         return;
       }
-      if (result.paymentIntent?.status !== 'succeeded') {
-        this.errorMessage = 'El pago no se ha podido completar.';
-        this.isPaying = false;
+      this.availability.set(await firstValueFrom(this.rentalsService.getAvailableVehicles(this.position)));
+    } catch (error) {
+      this.rentalError.set(this.readError(error, 'No se pudo consultar la estación.'));
+    } finally {
+      this.locating.set(false);
+    }
+  }
+
+  async rent(vehicleId: number): Promise<void> {
+    const station = this.availability()?.estacion;
+    if (!this.access()?.paid || this.renting() || this.activeRental() || this.pendingAttempt() || !station || !this.position) return;
+    this.pendingAttempt.set({ ...this.position, requestId: crypto.randomUUID(), vehicleId, estacionId: station.id });
+    await this.retryRental();
+  }
+
+  async retryRental(): Promise<void> {
+    const request = this.pendingAttempt();
+    if (this.renting() || !request) return;
+    this.renting.set(true);
+    this.rentalError.set('');
+    try {
+      const rental = await firstValueFrom(this.rentalsService.createRental(request));
+      this.pendingAttempt.set(null);
+      this.availability.set(null);
+      this.rentals.update((rentals) => [rental, ...(rentals ?? []).filter((previous) => previous.id !== rental.id)]);
+    } catch (error) {
+      if (error instanceof HttpErrorResponse && error.status >= 400 && error.status < 500 && error.status !== 429) {
+        this.pendingAttempt.set(null);
+        this.availability.set(null);
+        if (error.status === 402) void this.fee?.loadAccess();
+        if (error.status === 409) void this.loadHistory();
+      }
+      this.rentalError.set(this.readError(error, 'No se pudo confirmar el alquiler. Comprueba el resultado de la misma solicitud.'));
+    } finally {
+      this.renting.set(false);
+    }
+  }
+
+  async loadHistory(): Promise<void> {
+    this.historyError.set('');
+    try {
+      this.rentals.set(await firstValueFrom(this.rentalsService.getMyRentals()));
+    } catch (error) {
+      this.historyError.set(this.readError(error, 'No se pudo cargar tu historial de alquileres.'));
+    }
+  }
+
+  private browserPosition(): Promise<Position> {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        reject(new Error('Geolocation unavailable'));
         return;
       }
-    } catch {
-      this.errorMessage = 'No se pudo confirmar el pago. Inténtalo de nuevo.';
-      this.isPaying = false;
-      return;
-    }
-
-    this.rentalsService.createRental({
-      vehicleId,
-      hours,
-      paymentIntentId: intent.paymentIntentId,
-    }).subscribe({
-      next: (rental) => {
-        this.successMessage = `Alquiler confirmado: ${rental.matricula} durante ${rental.horas} hora(s).`;
-        this.checkout = null;
-        this.cardComplete = false;
-        this.isPaying = false;
-        this.loadData();
-      },
-      error: (error: HttpErrorResponse) => {
-        this.errorMessage = this.readError(
-          error,
-          'El pago se ha completado, pero no se pudo registrar el alquiler. Contacta con soporte.',
-        );
-        this.isPaying = false;
-        this.cdr.markForCheck();
-      },
+      navigator.geolocation.getCurrentPosition(
+        ({ coords }) => resolve({ latitud: coords.latitude, longitud: coords.longitude }),
+        reject,
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 8000 },
+      );
     });
   }
 
-  private loadData(): void {
-    this.isLoading = true;
-    this.rentalsService.getAvailableVehicles().subscribe({
-      next: (vehicles) => {
-        this.vehicles = vehicles;
-        if (this.selectedVehicleId && !vehicles.some((vehicle) => vehicle.id === this.selectedVehicleId)) {
-          this.selectedVehicleId = null;
-          this.checkout = null;
-        }
-        this.isLoading = false;
-        this.cdr.markForCheck();
-      },
-      error: (error: HttpErrorResponse) => {
-        this.errorMessage = this.readError(error, 'No se pudieron cargar los vehículos disponibles.');
-        this.isLoading = false;
-        this.cdr.markForCheck();
-      },
-    });
-    this.rentalsService.getMyRentals().subscribe({
-      next: (rentals) => {
-        this.rentals = rentals;
-        this.cdr.markForCheck();
-      },
-      error: (error: HttpErrorResponse) => {
-        this.errorMessage = this.readError(error, 'No se pudo consultar tu historial de alquileres.');
-        this.cdr.markForCheck();
-      },
-    });
+  private readTestPosition(): Position | undefined {
+    const latitud = this.latitude;
+    const longitud = this.longitude;
+    if (latitud === null || longitud === null || !Number.isFinite(latitud) || !Number.isFinite(longitud)
+      || Math.abs(latitud) > 90 || Math.abs(longitud) > 180) return;
+    return { latitud, longitud };
   }
 
-  private mountCardElement(): void {
-    if (typeof Stripe === 'undefined') {
-      this.errorMessage = 'No se pudo cargar Stripe. Recarga la página e inténtalo de nuevo.';
-      return;
-    }
-
-    this.stripe ??= Stripe(environment.stripePublishableKey);
-    if (!this.card) {
-      this.card = this.stripe.elements().create('card');
-      this.card.on('change', (event) => {
-        this.cardComplete = event.complete;
-        this.cardError = event.error?.message ?? '';
-        this.cdr.markForCheck();
-      });
-    }
-    const target = this.cardElement?.nativeElement;
-    if (!target) {
-      this.errorMessage = 'No se pudo preparar el formulario de tarjeta.';
-      return;
-    }
-    if (this.mountedCardElement !== target) {
-      if (this.mountedCardElement) this.card.unmount();
-      this.card.mount(target);
-      this.mountedCardElement = target;
-    }
-  }
-
-  private readError(error: HttpErrorResponse, fallback: string): string {
-    return typeof error.error === 'string'
-      ? error.error
-      : error.error?.message ?? error.error?.detail ?? fallback;
+  private readError(error: unknown, fallback: string): string {
+    if (!(error instanceof HttpErrorResponse)) return fallback;
+    return error.error?.message ?? error.error?.detail ?? fallback;
   }
 }

@@ -1,85 +1,91 @@
 <section class="rentals-page">
-  <header class="page-heading">
-    <p class="eyebrow">Alquiler por horas</p>
-    @if (session$ | async; as session) {
-      <p class="welcome">Hola, {{ session.nombre }}</p>
-    }
-    <h1>Encuentra tu vehículo</h1>
-    <p>Elige un vehículo eléctrico disponible y págalo de forma segura con Stripe.</p>
-  </header>
+  <h1>Alquilar una bicicleta</h1>
 
-  @if (isLoading) {
-    <p class="status" role="status">Buscando vehículos...</p>
-  } @else if (vehicles.length === 0) {
-    <p class="status">Ahora mismo no hay vehículos disponibles para alquilar.</p>
-  } @else {
-    <div class="vehicle-grid">
-      @for (vehicle of vehicles; track vehicle.id) {
-        <article class="vehicle-card" [class.selected]="selectedVehicleId === vehicle.id">
-          <div class="vehicle-icon" aria-hidden="true">🚲</div>
-          <div>
-            <h2>Vehículo {{ vehicle.matricula }}</h2>
-            <p>{{ vehicle.municipio }}</p>
-            <p>Batería: {{ vehicle.bateria | number:'1.0-0' }}%</p>
-          </div>
-          <button type="button" (click)="chooseVehicle(vehicle)" [disabled]="isPreparingPayment || isPaying">
-            {{ selectedVehicleId === vehicle.id ? 'Seleccionado' : 'Elegir' }}
-          </button>
-        </article>
+  <app-rental-access (accessChanged)="access.set($event)"></app-rental-access>
+
+  @if (activeRental(); as current) {
+    <section class="panel" aria-label="Alquiler en curso">
+      @if (current.state === 'START_PENDING') {
+        <p role="status">La bicicleta {{ current.matricula }} está reservada. Espera a que el simulador inicie el viaje.</p>
+      } @else {
+        <p role="status">Puedes utilizar la bicicleta {{ current.matricula }}.</p>
       }
-    </div>
-  }
-
-  @if (selectedVehicleId) {
-    <section class="checkout-panel">
-      <h2>Duración del alquiler</h2>
-      <div class="duration-row">
-        <label for="hours">Horas (1–168)</label>
-        <input id="hours" name="hours" type="number" min="1" max="168" step="1"
-          [(ngModel)]="hours" [disabled]="isPreparingPayment || isPaying">
-        <span>5,00 € / hora</span>
-      </div>
-      <button class="primary" type="button" (click)="startCheckout()"
-        [disabled]="isPreparingPayment || isPaying">
-        {{ isPreparingPayment ? 'Preparando pago...' : 'Continuar al pago' }}
-      </button>
-
-      @if (checkout) {
-        <form class="card-form" (ngSubmit)="payAndRent()">
-          <p class="total">Total: {{ checkout.amountInCents / 100 | currency:'EUR':'symbol':'1.2-2':'es-ES' }}</p>
-          <label for="card-element">Datos de la tarjeta</label>
-          <div #cardElement id="card-element"></div>
-          @if (cardError) {
-            <p class="error" role="alert">{{ cardError }}</p>
-          }
-          <button class="primary" type="submit" [disabled]="!cardComplete || isPaying">
-            {{ isPaying ? 'Procesando...' : 'Pagar y confirmar alquiler' }}
-          </button>
-        </form>
+      @if (current.destino) {
+        <p>Estación de destino: {{ current.destino }}</p>
+      }
+      <p>Podrás alquilar otra bicicleta cuando se registre la devolución.</p>
+    </section>
+  } @else {
+    <section class="panel">
+      <h2>Tu estación</h2>
+      <fieldset [disabled]="locating() || renting() || !!pendingAttempt()">
+        <label class="test-toggle">
+          <input type="checkbox" [(ngModel)]="useTestCoordinates">
+          Usar coordenadas de prueba
+        </label>
+        @if (useTestCoordinates) {
+          <div class="coordinates">
+            <label>Latitud <input type="number" min="-90" max="90" step="any" [(ngModel)]="latitude"></label>
+            <label>Longitud <input type="number" min="-180" max="180" step="any" [(ngModel)]="longitude"></label>
+          </div>
+        }
+        <button type="button" (click)="searchStation()">
+          {{ locating() ? 'Buscando estación…' : 'Buscar estación cercana' }}
+        </button>
+      </fieldset>
+      @if (availability(); as result) {
+        @if (result.estacion; as station) {
+          <h3>{{ station.nombre || 'Estación' }} {{ station.numero }} · {{ station.municipio }}</h3>
+          <div class="vehicle-grid">
+            @for (bike of result.bicicletas; track bike.id) {
+              <article class="vehicle-card">
+                <strong>{{ bike.matricula }}</strong>
+                <span>Batería {{ bike.bateria | number:'1.0-0' }} %</span>
+                <button type="button" (click)="rent(bike.id)"
+                  [disabled]="!access()?.paid || renting() || !!pendingAttempt()">Alquilar</button>
+              </article>
+            } @empty {
+              <p>Esta estación no tiene bicicletas disponibles.</p>
+            }
+          </div>
+        } @else {
+          <p role="status">No hay una estación de recarga dentro del radio de búsqueda.</p>
+        }
+      }
+      @if (pendingAttempt() && !renting()) {
+        <button type="button" (click)="retryRental()">Comprobar alquiler</button>
       }
     </section>
   }
-
-  @if (errorMessage) {
-    <p class="error status" role="alert">{{ errorMessage }}</p>
-  }
-  @if (successMessage) {
-    <p class="success status" role="status">{{ successMessage }}</p>
+  @if (rentalError()) {
+    <p class="error" role="alert">{{ rentalError() }}</p>
   }
 
-  <section class="history">
-    <h2>Mis alquileres</h2>
-    @if (rentals.length === 0) {
-      <p>Aún no tienes alquileres.</p>
-    } @else {
+  <section class="panel">
+    <div class="history-heading">
+      <h2>Mis alquileres</h2>
+      <button type="button" (click)="loadHistory()">Actualizar</button>
+    </div>
+    @if (historyError()) {
+      <p class="error" role="alert">{{ historyError() }}</p>
+    }
+    @if (rentals(); as history) {
       <div class="history-list">
-        @for (rental of rentals; track rental.id) {
+        @for (rental of history; track rental.id) {
           <article>
             <strong>{{ rental.matricula }}</strong>
-            <span>{{ rental.horas }} hora(s)</span>
-            <span>{{ rental.importeCentimos / 100 | currency:'EUR':'symbol':'1.2-2':'es-ES' }}</span>
-            <span>Hasta {{ rental.horaFin | date:'short' }}</span>
+            @if (rental.origen) {
+              <span>{{ rental.origen }} → {{ rental.destino }}</span>
+            }
+            <span>{{ rental.horaInicio | date:'short' }}</span>
+            @switch (rental.state) {
+              @case ('START_PENDING') { <span>Preparando viaje</span> }
+              @case ('IN_PROGRESS') { <span>En curso</span> }
+              @case ('ENDED') { <span>Finalizado · {{ rental.horaFin | date:'short' }}</span> }
+            }
           </article>
+        } @empty {
+          <p>Aún no tienes alquileres.</p>
         }
       </div>
     }

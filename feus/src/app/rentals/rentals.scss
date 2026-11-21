@@ -1,179 +1,107 @@
 .rentals-page {
-  padding: 30px;
+  padding: clamp(20px, 4vw, 30px);
 }
 
-.page-heading {
-  margin-bottom: 24px;
-}
-
-.page-heading h1 {
-  margin: 6px 0;
-  font-size: clamp(1.65rem, 4vw, 2.2rem);
-}
-
-.welcome {
-  margin: 12px 0 0;
-  color: #277451;
-  font-weight: 700;
-}
-
-.page-heading p:last-child,
-.vehicle-card p,
-.history p {
-  color: #63746b;
-}
-
-.eyebrow {
-  margin: 0;
-  color: #277451;
-  font-size: .8rem;
-  font-weight: 700;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
-
-.vehicle-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-  gap: 14px;
-}
-
-.vehicle-card {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid #e0e9e4;
-  border-radius: 13px;
-  background: #fff;
-}
-
-.vehicle-card.selected {
-  border-color: #31865d;
-  box-shadow: 0 0 0 2px #d7f0e2;
-}
-
-.vehicle-card h2 {
-  margin: 0;
-  font-size: 1.05rem;
-}
-
-.vehicle-card p {
-  margin: 5px 0 0;
-  font-size: .88rem;
-}
-
-.vehicle-card button {
-  grid-column: 1 / -1;
-  padding: 9px;
-  border: 1px solid #cbded3;
-  border-radius: 8px;
-  background: #f4faf7;
-  color: #225f42;
-  cursor: pointer;
-  font: inherit;
-  font-weight: 650;
-}
-
-.checkout-panel,
-.history {
-  margin-top: 28px;
+.panel {
+  margin-top: 22px;
   padding: 20px;
   border: 1px solid #e0e9e4;
   border-radius: 14px;
 }
 
-.checkout-panel h2,
-.history h2 {
-  margin: 0 0 16px;
-  font-size: 1.2rem;
+h1, h2, h3, p {
+  margin-top: 0;
 }
 
-.duration-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
+h2 { font-size: 1.2rem; }
+
+h3 {
+  margin: 20px 0 10px;
+  font-size: 1.05rem;
 }
 
-.duration-row input {
-  width: 110px;
-  padding: 10px;
-  border: 1px solid #d5e0da;
+button {
+  padding: 9px 14px;
+  border: 1px solid #18724e;
   border-radius: 8px;
-  font: inherit;
-}
-
-.primary {
-  margin-top: 16px;
-  padding: 11px 16px;
-  border: 0;
-  border-radius: 9px;
   background: #18724e;
   color: #fff;
   cursor: pointer;
   font: inherit;
-  font-weight: 700;
 }
 
-.primary:disabled {
+button:disabled {
   cursor: not-allowed;
   opacity: .65;
 }
 
-.card-form {
-  display: grid;
-  max-width: 480px;
-  gap: 10px;
-  margin-top: 20px;
-  padding-top: 18px;
-  border-top: 1px solid #e5ece8;
+fieldset {
+  padding: 0;
+  border: 0;
+  margin: 0;
 }
 
-#card-element {
-  padding: 13px;
+.test-toggle {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.coordinates, .history-heading, .history-list article {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.coordinates { margin-bottom: 12px; }
+
+.coordinates label {
+  display: grid;
+  gap: 4px;
+}
+
+.coordinates input {
+  padding: 10px;
   border: 1px solid #cbd9d1;
   border-radius: 8px;
+  font: inherit;
 }
 
-.total {
-  margin: 0 0 5px;
-  color: #155d40;
-  font-size: 1.1rem;
-  font-weight: 750;
+.coordinates input { max-width: 140px; }
+
+.vehicle-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  gap: 10px;
 }
+
+.vehicle-card, .history-list article {
+  padding: 12px;
+  border-radius: 9px;
+  background: #f5f8f6;
+}
+
+.vehicle-card {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.history-heading {
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.history-heading h2 { margin: 0; }
 
 .history-list {
   display: grid;
   gap: 8px;
 }
 
-.history-list article {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px 16px;
-  padding: 12px;
-  border-radius: 9px;
-  background: #f5f8f6;
-}
-
-.status {
-  margin: 16px 0;
-  line-height: 1.45;
-}
-
 .error {
+  margin-top: 12px;
   color: #a52a22;
-}
-
-.success {
-  color: #17633e;
-}
-
-@media (max-width: 600px) {
-  .rentals-page {
-    padding: 22px 18px;
-  }
 }

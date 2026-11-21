@@ -1,172 +1,130 @@
 package edu.uclm.esi.tysweb.bealquileres.services;
 
 import java.util.ArrayList;
+import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.List;
+import java.util.TreeSet;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.client.HttpClientErrorException;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
 import org.springframework.web.server.ResponseStatusException;
 
+import edu.uclm.esi.tysweb.bealquileres.dao.AlquilerDao;
+import edu.uclm.esi.tysweb.bealquileres.dao.FeatureDao;
 import edu.uclm.esi.tysweb.bealquileres.dao.MunicipioDao;
 import edu.uclm.esi.tysweb.bealquileres.dao.VehiculoDao;
 import edu.uclm.esi.tysweb.bealquileres.dto.VehiculoDto;
+import edu.uclm.esi.tysweb.bealquileres.model.Feature;
 import edu.uclm.esi.tysweb.bealquileres.model.Municipio;
 import edu.uclm.esi.tysweb.bealquileres.model.Vehiculo;
 
-record VerificarPagoCompraRequest(String paymentIntentId, Integer quantity) {}
-record VerificarPagoCompraResponse(
-        boolean valid, String customerEmail, String municipality, long amountInCents) {}
-
-@Service 
+@Service
 public class VehiculoService {
     private final VehiculoDao dao;
-    private final MunicipioDao municipioDao;
-    private final RestClient usersClient;
+    private final FeatureDao estaciones;
+    private final MunicipioDao municipios;
+    private final MunicipioService municipioService;
+    private final AlquilerDao alquileres;
 
-    public VehiculoService(
-            VehiculoDao dao,
-            MunicipioDao municipioDao,
-            @Value("${app.users.url:http://localhost:8080}") String usersServiceUrl) {
+    public VehiculoService(VehiculoDao dao, FeatureDao estaciones, MunicipioDao municipios,
+            MunicipioService municipioService, AlquilerDao alquileres) {
         this.dao = dao;
-        this.municipioDao = municipioDao;
-        this.usersClient = RestClient.builder().baseUrl(usersServiceUrl).build();
+        this.estaciones = estaciones;
+        this.municipios = municipios;
+        this.municipioService = municipioService;
+        this.alquileres = alquileres;
     }
 
-    public void createVehicles(Integer numberOfVehicles) {
-        List<Vehiculo> vehiculos = new ArrayList<>();
-        for (int i=0; i<numberOfVehicles; i++)
-            vehiculos.add(new Vehiculo());
-        this.dao.saveAll(vehiculos);
+    public void createVehicles(int quantity) {
+        var vehicles = new ArrayList<Vehiculo>();
+        for (int i = 0; i < quantity; i++) {
+            vehicles.add(new Vehiculo());
+        }
+        this.dao.saveAll(vehicles);
     }
 
+    @Transactional(readOnly = true)
     public List<VehiculoDto> getVehiculos() {
-        return this.dao.findAll().stream()
-            .map(v -> new VehiculoDto(v.getId(), v.getMatricula(),
-                v.getLatitud(), v.getLongitud(), v.getDistanciaTotal(), v.getBateria(),
-                v.getActivo(), v.getMunicipio()!=null ? v.getMunicipio().getName() : null
-                )).toList();
-    }
-    @Transactional
-    public synchronized void asignarVehiculos(Integer cantidad, String municipio) {
-        Municipio m = this.municipioDao.findByName(municipio);
-        if (m == null)
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Municipio no encontrado: " + municipio);
-
-        
-        List<Vehiculo> vehiculosDisponibles = this.dao.getVehiculosDisponibles(cantidad);
-        if(vehiculosDisponibles.size() < cantidad)
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "No hay suficientes vehículos disponibles. Se han asignado " + vehiculosDisponibles.size() + " vehículos.");
-        for(Vehiculo v : vehiculosDisponibles) {
-            v.setMunicipio(m);
-        }
-        this.dao.saveAll(vehiculosDisponibles);
+        return this.dao.findAll().stream().map(VehiculoDto::from).toList();
     }
 
+    @Transactional(readOnly = true)
+    public List<VehiculoDto> getFlota(String municipality) {
+        Municipio municipio = this.municipios.findByNameIgnoreCase(municipality);
+        if (municipio == null) {
+            return List.of();
+        }
+        return this.dao.findByMunicipioOrderById(municipio).stream().map(VehiculoDto::from).toList();
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public List<VehiculoDto> ubicarVehiculos(String municipality, String stationId, List<Long> vehicleIds) {
+        if (vehicleIds.size() != new HashSet<>(vehicleIds).size()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La selección contiene bicicletas repetidas.");
+        }
+        Municipio municipio = this.municipioService.requireLoaded(municipality);
+        List<Vehiculo> selected = this.lockFleet(municipio, vehicleIds);
+        if (this.alquileres.hasOpenRentalForVehicles(vehicleIds, LocalDateTime.now())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Hay bicicletas de la selección con un alquiler en curso.");
+        }
+
+        Feature destination = this.lockStations(municipio, stationId, selected);
+        long arrivals = selected.stream().filter(vehicle -> vehicle.getEstacion() == null
+                || !stationId.equals(vehicle.getEstacion().getId())).count();
+        long occupancy = this.dao.countByEstacion(destination);
+        long reserved = this.alquileres.countByEstacionDestinoAndHoraFinIsNull(destination);
+        if (arrivals > 0 && occupancy + reserved + arrivals > destination.getCapacidad()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "La estación no tiene plazas suficientes.");
+        }
+        selected.forEach(vehicle -> vehicle.ubicarEn(destination));
+        return selected.stream().map(VehiculoDto::from).toList();
+    }
+
     @Transactional
-    public synchronized List<VehiculoDto> comprarVehiculos(
-            Integer quantity, String paymentIntentId, String sessionToken) {
-        if (quantity == null || quantity < 1 || quantity > 100
-                || paymentIntentId == null || paymentIntentId.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La compra no es válida.");
-        }
+    public VehiculoDto actualizarEstado(String municipality, Long vehicleId, boolean activo, String observacion) {
+        Municipio municipio = this.municipios.findByNameIgnoreCase(municipality);
+        Vehiculo vehicle = this.lockFleet(municipio, List.of(vehicleId)).getFirst();
+        vehicle.actualizarEstado(activo, observacion);
+        return VehiculoDto.from(vehicle);
+    }
 
-        VerificarPagoCompraResponse payment;
-        try {
-            payment = this.usersClient.post()
-                    .uri("/payments/verify-purchase")
-                    .header("X-Session-Token", sessionToken)
-                    .body(new VerificarPagoCompraRequest(paymentIntentId, quantity))
-                    .retrieve()
-                    .body(VerificarPagoCompraResponse.class);
-        } catch (HttpClientErrorException.Unauthorized exception) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "La sesión ha caducado.", exception);
-        } catch (RestClientException exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    "No se pudo verificar el pago con el servicio de usuarios.",
-                    exception);
+    private List<Vehiculo> lockFleet(Municipio municipio, List<Long> ids) {
+        List<Vehiculo> selected = municipio == null ? List.of() : this.dao.findMunicipalVehiclesForUpdate(municipio, ids);
+        if (selected.size() != ids.size()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Alguna bicicleta seleccionada no pertenece a tu municipio.");
         }
+        return selected;
+    }
 
-        if (payment == null || !payment.valid()) {
-            throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED, "El pago no está confirmado.");
-        }
-
-        List<Vehiculo> purchasedVehicles = this.dao.findByPaymentIntentId(paymentIntentId);
-        if (!purchasedVehicles.isEmpty()) {
-            boolean samePurchase = purchasedVehicles.size() == quantity
-                    && purchasedVehicles.stream()
-                            .allMatch(vehicle -> vehicle.getMunicipio() != null
-                                    && payment.municipality().equals(vehicle.getMunicipio().getName()));
-            if (samePurchase) {
-                return purchasedVehicles.stream().map(this::toDto).toList();
+    private Feature lockStations(Municipio municipio, String targetId, List<Vehiculo> vehicles) {
+        var ids = new TreeSet<String>();
+        ids.add(targetId);
+        for (Vehiculo vehicle : vehicles) {
+            if (vehicle.getEstacion() != null) {
+                ids.add(vehicle.getEstacion().getId());
             }
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Este pago ya se ha utilizado.");
         }
 
-        Municipio municipality = this.municipioDao.findByName(payment.municipality());
-        if (municipality == null) {
-            this.refundPurchase(paymentIntentId, quantity, sessionToken);
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "El municipio no está disponible para asignar las bicicletas; se ha solicitado el reembolso.");
+        // El orden común de bloqueo también cubre traslados simultáneos en sentidos opuestos.
+        Feature destination = null;
+        for (String id : ids) {
+            Feature station = this.estaciones.findByIdAndMunicipioAndIdeeVerifiedTrue(id, municipio)
+                    .orElseThrow(this::stationNotFound);
+            if (id.equals(targetId)) {
+                destination = station;
+            }
         }
-
-        List<Vehiculo> availableVehicles = this.dao.getVehiculosDisponibles(quantity);
-        if (availableVehicles.size() < quantity) {
-            this.refundPurchase(paymentIntentId, quantity, sessionToken);
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "No hay bicicletas suficientes; se ha solicitado el reembolso del pago.");
+        if (destination == null || destination.getCapacidad() == null || destination.getCapacidad() < 1
+                || destination.getLatitude() == null || destination.getLongitude() == null) {
+            throw this.stationNotFound();
         }
-
-        for (Vehiculo vehicle : availableVehicles) {
-            vehicle.setMunicipio(municipality);
-            vehicle.setPaymentIntentId(paymentIntentId);
-        }
-
-        try {
-            this.dao.saveAllAndFlush(availableVehicles);
-        } catch (RuntimeException exception) {
-            this.refundPurchase(paymentIntentId, quantity, sessionToken);
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "No se pudo registrar la compra; se ha solicitado el reembolso.",
-                    exception);
-        }
-        return availableVehicles.stream().map(this::toDto).toList();
+        return destination;
     }
 
-    private VehiculoDto toDto(Vehiculo vehicle) {
-        return new VehiculoDto(
-                vehicle.getId(),
-                vehicle.getMatricula(),
-                vehicle.getLatitud(),
-                vehicle.getLongitud(),
-                vehicle.getDistanciaTotal(),
-                vehicle.getBateria(),
-                vehicle.getActivo(),
-                vehicle.getMunicipio() == null ? null : vehicle.getMunicipio().getName());
-    }
-
-    private void refundPurchase(String paymentIntentId, Integer quantity, String sessionToken) {
-        try {
-            this.usersClient.post()
-                    .uri("/payments/refund-purchase")
-                    .header("X-Session-Token", sessionToken)
-                    .body(new VerificarPagoCompraRequest(paymentIntentId, quantity))
-                    .retrieve()
-                    .toBodilessEntity();
-        } catch (RestClientException exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    "La compra no se pudo completar ni reembolsar automáticamente. Contacta con soporte.",
-                    exception);
-        }
+    private ResponseStatusException stationNotFound() {
+        return new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró esa estación de recarga en tu municipio.");
     }
 }
