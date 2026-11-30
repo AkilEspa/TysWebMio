@@ -42,6 +42,15 @@
       </div>
     </div>
 
+    <fieldset class="signature-field">
+      <legend>Firma</legend>
+      <p>Dibuja tu firma con el dedo o el ratón.</p>
+      <app-firma-canvas [disabled]="isSubmitting()" (firmaChange)="form.controls.firmaPng.setValue($event)" />
+      @if (form.controls.firmaPng.touched && form.controls.firmaPng.invalid) {
+        <small role="alert">La firma es obligatoria.</small>
+      }
+    </fieldset>
+
     @if (successMessage()) {
       <p class="success" role="status">{{ successMessage() }}</p>
     }

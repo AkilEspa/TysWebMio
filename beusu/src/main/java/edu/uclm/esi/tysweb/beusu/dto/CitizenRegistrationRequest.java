@@ -10,5 +10,6 @@ public record CitizenRegistrationRequest(
         @NotBlank @Size(max = 255) String apellidos,
         @NotBlank @Email @Size(max = 255) String email,
         @NotBlank @Pattern(regexp = PasswordConfirmation.PATTERN) String password,
-        @NotBlank String confirmPassword) implements PasswordConfirmation {
+        @NotBlank String confirmPassword,
+        @NotBlank @Size(max = 131072) String firmaPng) implements PasswordConfirmation {
 }

@@ -27,8 +27,11 @@ public class AlquilerController {
     public record AlquilerDto(Long id, Long vehicleId, String matricula, LocalDateTime horaInicio,
             LocalDateTime horaFin, String state, String origen, String destino) {}
     public record VehiculoAlquilableDto(Long id, String matricula, Double bateria) {}
-    public record EstacionDto(String id, String nombre, String numero, String municipio) {}
-    public record Disponibilidad(EstacionDto estacion, List<VehiculoAlquilableDto> bicicletas) {}
+    public record EstacionDto(String id, String nombre, String numero, String municipio,
+            double distanciaMetros, double latitud, double longitud) {}
+    public record Disponibilidad(EstacionDto estacion, List<VehiculoAlquilableDto> bicicletas, double radioAlquilerMetros) {}
+    public record EstacionesMunicipio(String municipio, List<EstacionDto> estaciones) {}
+    public record RutaAPie(double distanciaMetros, String trazado) {}
 
     public record CrearAlquilerRequest(
             @NotNull UUID requestId, @NotNull @Positive Long vehicleId,
@@ -43,6 +46,17 @@ public class AlquilerController {
     @GetMapping("/disponibles")
     public Disponibilidad disponibilidad(@RequestParam double latitud, @RequestParam double longitud) {
         return this.alquilerService.disponibilidad(latitud, longitud);
+    }
+
+    @GetMapping("/estaciones")
+    public EstacionesMunicipio estaciones(@RequestParam double latitud, @RequestParam double longitud) {
+        return this.alquilerService.estacionesDelMunicipio(latitud, longitud);
+    }
+
+    @GetMapping("/ruta-a-pie")
+    public RutaAPie rutaAPie(@RequestParam double latitud, @RequestParam double longitud,
+            @RequestParam @NotBlank @Size(max = 36) String estacionId) {
+        return this.alquilerService.rutaAPie(latitud, longitud, estacionId);
     }
 
     @GetMapping("/mios")

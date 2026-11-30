@@ -75,7 +75,7 @@ public class VehiculoService {
         long arrivals = selected.stream().filter(vehicle -> vehicle.getEstacion() == null
                 || !stationId.equals(vehicle.getEstacion().getId())).count();
         long occupancy = this.dao.countByEstacion(destination);
-        long reserved = this.alquileres.countByEstacionDestinoAndHoraFinIsNull(destination);
+        long reserved = this.alquileres.countReservedSlots(destination);
         if (arrivals > 0 && occupancy + reserved + arrivals > destination.getCapacidad()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "La estación no tiene plazas suficientes.");
         }

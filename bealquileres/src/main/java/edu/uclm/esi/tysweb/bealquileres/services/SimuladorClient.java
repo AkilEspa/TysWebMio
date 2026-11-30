@@ -15,15 +15,17 @@ import edu.uclm.esi.tysweb.bealquileres.dto.VehiculoSimulador;
 @Service 
 public class SimuladorClient {
     public record InicioViaje(Long vehicleId, String originStationId, String destinationStationId,
-            double battery, double metres) {}
+            String waypointStationId, double battery, double metres) {}
 
     public record PuntoRuta(double latitude, double longitude) {}
 
     private final RestClient restClient;
+    private final RestClient simulationStartClient;
     private final String serviceKey;
 
     public SimuladorClient(
             @Qualifier("externalRequestFactory") ClientHttpRequestFactory externalRequestFactory,
+            @Qualifier("simulationStartRequestFactory") ClientHttpRequestFactory simulationStartRequestFactory,
             @Value("${app.simulador.url}") String baseUrl,
             @Value("${app.simulador.service-key}") String serviceKey) {
         this.serviceKey = serviceKey;
@@ -31,6 +33,7 @@ public class SimuladorClient {
                 .baseUrl(baseUrl)
                 .requestFactory(externalRequestFactory)
                 .build();
+        this.simulationStartClient = this.restClient.mutate().requestFactory(simulationStartRequestFactory).build();
     }
 
     public void requireConfigured() {
@@ -41,7 +44,7 @@ public class SimuladorClient {
 
     public void startRental(Long id, InicioViaje route) {
         this.requireConfigured();
-        this.restClient.post()
+        this.simulationStartClient.post()
                 .uri("/simulador/alquileres/{id}", id)
                 .header("X-Simulation-Service-Key", this.serviceKey)
                 .body(route)

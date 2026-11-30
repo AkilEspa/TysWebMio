@@ -32,10 +32,13 @@ public interface FeatureDao extends JpaRepository<Feature, String> {
 
     List<Feature> findAllByIdeeVerifiedTrueAndCapacidadIsNotNull();
 
+    Optional<Feature> findByIdAndIdeeVerifiedTrueAndCapacidadIsNotNull(String id);
+
     @Query("""
             select f from Feature f where f.municipio = :municipio and f.ideeVerified = true
               and f.capacidad > (select count(v) from Vehiculo v where v.estacion = f)
-                              + (select count(a) from Alquiler a where a.estacionDestino = f and a.horaFin is null)
+                              + (select count(a) from Alquiler a where a.horaFin is null
+                                and (a.estacionDestino = f or (a.estacionOrigen = f and a.simulacionIniciada = false)))
             """)
     List<Feature> findStationsWithFreeSlots(Municipio municipio);
 

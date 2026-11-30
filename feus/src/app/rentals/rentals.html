@@ -6,7 +6,7 @@
   @if (activeRental(); as current) {
     <section class="panel" aria-label="Alquiler en curso">
       @if (current.state === 'START_PENDING') {
-        <p role="status">La bicicleta {{ current.matricula }} está reservada. Espera a que el simulador inicie el viaje.</p>
+        <p role="status">La bicicleta {{ current.matricula }} está reservada. El simulador reintentará iniciar el viaje automáticamente.</p>
       } @else {
         <p role="status">Puedes utilizar la bicicleta {{ current.matricula }}.</p>
       }
@@ -30,26 +30,43 @@
           </div>
         }
         <button type="button" (click)="searchStation()">
-          {{ locating() ? 'Buscando estación…' : 'Buscar estación cercana' }}
+          @if (locating()) {
+            {{ devicePosition() ? 'Buscando estación…' : 'Obteniendo ubicación…' }}
+          } @else {
+            Buscar estación cercana
+          }
         </button>
       </fieldset>
+      @if (mapPosition(); as location) {
+        @defer (on immediate) {
+          <app-rental-station-map [location]="location" [station]="availability()?.estacion ?? null" />
+        } @placeholder {
+          <p role="status">Cargando mapa…</p>
+        } @error {
+          <p role="status">No se pudo cargar el mapa.</p>
+        }
+      }
       @if (availability(); as result) {
         @if (result.estacion; as station) {
           <h3>{{ station.nombre || 'Estación' }} {{ station.numero }} · {{ station.municipio }}</h3>
+          <p>A {{ station.distanciaMetros | number:'1.0-0' }} m en línea recta.</p>
+          @if (fueraDeLaEstacion()) {
+            <p>Acércate a la estación para alquilar. El mapa muestra la ruta a pie.</p>
+          }
           <div class="vehicle-grid">
             @for (bike of result.bicicletas; track bike.id) {
               <article class="vehicle-card">
                 <strong>{{ bike.matricula }}</strong>
                 <span>Batería {{ bike.bateria | number:'1.0-0' }} %</span>
                 <button type="button" (click)="rent(bike.id)"
-                  [disabled]="!access()?.paid || renting() || !!pendingAttempt()">Alquilar</button>
+                  [disabled]="!access()?.paid || renting() || !!pendingAttempt() || fueraDeLaEstacion()">Alquilar</button>
               </article>
             } @empty {
               <p>Esta estación no tiene bicicletas disponibles.</p>
             }
           </div>
         } @else {
-          <p role="status">No hay una estación de recarga dentro del radio de búsqueda.</p>
+          <p role="status">No hay estaciones de recarga registradas.</p>
         }
       }
       @if (pendingAttempt() && !renting()) {
@@ -82,6 +99,7 @@
               @case ('START_PENDING') { <span>Preparando viaje</span> }
               @case ('IN_PROGRESS') { <span>En curso</span> }
               @case ('ENDED') { <span>Finalizado · {{ rental.horaFin | date:'short' }}</span> }
+              @case ('CANCELLED') { <span>Cancelado al iniciar la ruta</span> }
             }
           </article>
         } @empty {

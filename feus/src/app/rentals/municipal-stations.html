@@ -1,0 +1,51 @@
+<section class="rentals-page">
+  <h1>Estaciones del municipio</h1>
+  <fieldset [disabled]="loading()">
+    <label class="test-toggle">
+      <input type="checkbox" [(ngModel)]="useTestCoordinates">
+      Usar coordenadas de prueba
+    </label>
+    @if (useTestCoordinates) {
+      <div class="coordinates">
+        <label>Latitud <input type="number" min="-90" max="90" step="any" [(ngModel)]="latitude"></label>
+        <label>Longitud <input type="number" min="-180" max="180" step="any" [(ngModel)]="longitude"></label>
+      </div>
+    }
+    <button type="button" (click)="search()">Buscar estaciones</button>
+  </fieldset>
+
+  @if (loading()) { <p role="status">Buscando estaciones…</p> }
+  @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+  @if (result(); as municipal) {
+    @if (municipal.municipio) {
+      <h2>{{ municipal.municipio }}</h2>
+      @if (municipal.estaciones.length) {
+        <div class="station-layout">
+          <ul aria-label="Estaciones del municipio">
+            @for (station of municipal.estaciones; track station.id) {
+              <li>
+                <button type="button" (click)="selected.set(station)" [attr.aria-pressed]="selected()?.id === station.id">
+                  <strong>{{ station.nombre || 'Estación' }} {{ station.numero }}</strong>
+                  <span>{{ station.distanciaMetros | number:'1.0-0' }} m en línea recta</span>
+                </button>
+              </li>
+            }
+          </ul>
+          @if (position(); as location) {
+            @defer (on immediate) {
+              <app-rental-station-map [location]="location" [station]="selected()" />
+            } @placeholder {
+              <p role="status">Cargando mapa…</p>
+            } @error {
+              <p role="alert">No se pudo cargar el mapa.</p>
+            }
+          }
+        </div>
+      } @else {
+        <p role="status">Todavía no hay estaciones de recarga registradas en este municipio.</p>
+      }
+    } @else {
+      <p role="status">No se encontró un municipio para estas coordenadas.</p>
+    }
+  }
+</section>

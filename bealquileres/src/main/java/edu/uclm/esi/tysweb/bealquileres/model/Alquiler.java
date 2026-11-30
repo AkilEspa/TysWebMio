@@ -50,7 +50,11 @@ public class Alquiler {
     @ManyToOne(fetch = FetchType.LAZY)
     private Feature estacionDestino;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    private Feature estacionIntermedia;
+
     private Boolean simulacionIniciada;
+    private Boolean inicioCancelado;
     private Double metrosSimulados;
     private Double velocidadSimulada;
 
@@ -81,13 +85,14 @@ public class Alquiler {
     }
 
     public Alquiler(Vehiculo vehiculo, String citizen, String requestId, Feature origin, Feature destination,
-            LocalDateTime now) {
+            Feature waypoint, LocalDateTime now) {
         this.vehiculo = vehiculo;
         this.emailUsuario = citizen;
         this.activeCitizen = citizen;
         this.requestId = requestId;
         this.estacionOrigen = origin;
         this.estacionDestino = destination;
+        this.estacionIntermedia = waypoint;
         this.horaInicio = now;
         this.simulacionIniciada = false;
     }
@@ -98,6 +103,10 @@ public class Alquiler {
 
     public Feature getEstacionDestino() {
         return estacionDestino;
+    }
+
+    public Feature getEstacionIntermedia() {
+        return estacionIntermedia;
     }
 
     public boolean isOpen(LocalDateTime now) {
@@ -117,6 +126,15 @@ public class Alquiler {
             this.horaFin = hora;
             this.activeCitizen = null;
         }
+    }
+
+    public void cancelarInicio(LocalDateTime hora) {
+        this.registrarDevolucion(hora);
+        this.inicioCancelado = true;
+    }
+
+    public boolean inicioCancelado() {
+        return Boolean.TRUE.equals(this.inicioCancelado);
     }
 
     public double getMetrosSimulados() {

@@ -186,6 +186,8 @@ public class MunicipioService {
                 .collect(Collectors.toMap(OcupacionEstacion::getEstacionId, OcupacionEstacion::getOcupadas));
         var reserved = this.alquilerDao.countDestinationReservations(municipality).stream()
                 .collect(Collectors.toMap(OcupacionEstacion::getEstacionId, OcupacionEstacion::getOcupadas));
+        this.alquilerDao.countPendingOriginReservations(municipality).forEach(
+                reservation -> reserved.merge(reservation.getEstacionId(), reservation.getOcupadas(), Long::sum));
         return this.featureDao.findAllByMunicipioAndIdeeVerifiedTrueAndCapacidadIsNotNullOrderByNameAsc(municipality)
                 .stream().map(station -> this.toFeatureResponse(station, occupancy.getOrDefault(station.getId(), 0L),
                         reserved.getOrDefault(station.getId(), 0L)))

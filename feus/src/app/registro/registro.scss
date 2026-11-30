@@ -53,6 +53,15 @@ small,
   color: #17633e;
 }
 
+.signature-field {
+  margin: 20px 0 0;
+  min-inline-size: 0;
+  border: 1px solid #d5e0da;
+  border-radius: 8px;
+}
+
+.signature-field p { margin: 0 0 8px; }
+
 .primary {
   width: 100%;
   margin-top: 20px;

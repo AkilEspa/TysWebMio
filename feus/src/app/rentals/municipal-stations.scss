@@ -1,0 +1,39 @@
+h2 { margin-top: 24px; }
+
+.station-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 16px;
+  align-items: start;
+}
+
+ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+li button {
+  width: 100%;
+  display: grid;
+  text-align: left;
+  overflow-wrap: anywhere;
+  gap: 4px;
+  background: #fff;
+  color: #234739;
+  border-color: #b9cbbf;
+}
+
+li button[aria-pressed="true"] {
+  background: #e0f0e5;
+  border-color: #18724e;
+}
+
+@media (max-width: 700px) {
+  .station-layout { grid-template-columns: minmax(0, 1fr); }
+  ul { max-height: 220px; }
+}

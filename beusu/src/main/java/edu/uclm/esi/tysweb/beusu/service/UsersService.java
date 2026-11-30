@@ -3,6 +3,7 @@ package edu.uclm.esi.tysweb.beusu.service;
 import java.net.SocketTimeoutException;
 import java.time.LocalDateTime;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -60,6 +61,9 @@ public class UsersService {
     @Autowired
     private AccountLinks accountLinks;
 
+    @Autowired
+    private FirmaCiudadanaService firmas;
+
     @Value("${app.token.caducidad.minutos:30}")
     private long minutosCaducidad;
 
@@ -72,17 +76,17 @@ public class UsersService {
     @Transactional
     public void registerMunicipio(RegistroRequest body) {
         this.register(body.nombre(), body.apellidos(), body.email(), body.password(), AccountRole.MUNICIPAL,
-                body.municipio(), body.latitud(), body.longitud());
+                body.municipio(), body.latitud(), body.longitud(), null);
     }
 
     @Transactional
     public void registerCitizen(CitizenRegistrationRequest body) {
         this.register(body.nombre(), body.apellidos(), body.email(), body.password(), AccountRole.CITIZEN,
-                null, null, null);
+                null, null, null, this.firmas.validar(body.firmaPng()));
     }
 
     private void register(String name, String surname, String email, String password, AccountRole role,
-            String municipality, Double latitude, Double longitude) {
+            String municipality, Double latitude, Double longitude, byte[] firma) {
         String normalizedEmail = email.strip().toLowerCase(Locale.ROOT);
         if (this.userDao.existsByEmailIgnoreCaseAndHoraConfirmacionIsNotNull(normalizedEmail)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "La cuenta ya existe y está activa");
@@ -92,10 +96,14 @@ public class UsersService {
         }
         User user = this.userDao.findByEmailForUpdate(normalizedEmail);
         this.validateRegistration(user, role);
+        if (user != null && user.getRole() == AccountRole.CITIZEN && role == AccountRole.MUNICIPAL) {
+            this.firmas.borrar(user.getId());
+        }
         if (user == null) user = new User();
         user.restartRegistration(name, surname, normalizedEmail, password, role, municipality, latitude, longitude);
         try {
             this.userDao.saveAndFlush(user);
+            if (firma != null) this.firmas.guardar(user.getId(), firma);
         } catch (DataIntegrityViolationException exception) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Ya existe un registro con este correo.", exception);
         }
@@ -298,7 +306,43 @@ public class UsersService {
     }
 
     public SessionResponse validateSession(String sessionToken) {
-        User user = sessionToken == null ? null : this.userDao.findBySessionToken(sessionToken);
+        User user = this.requireSession(sessionToken);
+        return new SessionResponse(user.getNombre(), user.getEmail(), user.getMunicipio(), user.getRole(),
+                user.hasPaidRentalAccess());
+    }
+
+    public Optional<byte[]> consultarFirma(String sessionToken) {
+        User user = this.requireCitizen(sessionToken);
+        return this.firmas.consultar(user.getId());
+    }
+
+    @Transactional
+    public void firmarCuentaExistente(String sessionToken, String signature) {
+        var locked = this.requireCitizen(this.validateSessionUser(
+                sessionToken == null ? null : this.userDao.findBySessionTokenForUpdate(sessionToken)));
+        byte[] png = this.firmas.validar(signature);
+        if (this.firmas.consultar(locked.getId()).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Esta cuenta ya tiene una firma registrada.");
+        }
+        this.firmas.guardar(locked.getId(), png);
+    }
+
+    private User requireCitizen(String sessionToken) {
+        return this.requireCitizen(this.requireSession(sessionToken));
+    }
+
+    private User requireCitizen(User user) {
+        if (user.getRole() != AccountRole.CITIZEN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Esta operación corresponde a cuentas ciudadanas.");
+        }
+        return user;
+    }
+
+    private User requireSession(String sessionToken) {
+        return this.validateSessionUser(sessionToken == null ? null : this.userDao.findBySessionToken(sessionToken));
+    }
+
+    private User validateSessionUser(User user) {
         if (user == null || !user.getActivo() || user.getHoraSessionToken() == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "La sesión no es válida");
         }
@@ -307,8 +351,7 @@ public class UsersService {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "La sesión ha caducado");
         }
 
-        return new SessionResponse(user.getNombre(), user.getEmail(), user.getMunicipio(), user.getRole(),
-                user.hasPaidRentalAccess());
+        return user;
     }
 
     @Transactional

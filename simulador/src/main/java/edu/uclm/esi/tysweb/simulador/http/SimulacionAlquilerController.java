@@ -39,6 +39,7 @@ public class SimulacionAlquilerController {
         }
         if (id <= 0 || request.vehicleId() == null || request.vehicleId() <= 0
                 || invalidStationId(request.originStationId()) || invalidStationId(request.destinationStationId())
+                || (request.waypointStationId() != null && invalidStationId(request.waypointStationId()))
                 || request.battery() == null || !Double.isFinite(request.battery())
                 || request.battery() < 0 || request.battery() > 100
                 || request.metres() == null || !Double.isFinite(request.metres()) || request.metres() < 0) {

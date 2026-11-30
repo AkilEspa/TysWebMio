@@ -19,6 +19,7 @@ export interface RegistroUsuarioRequest {
   email: string;
   password: string;
   confirmPassword: string;
+  firmaPng: string;
 }
 
 export interface LoginRequest {
@@ -111,6 +112,14 @@ export class Usuario {
         this.sessionRequest = null;
       }),
     );
+  }
+
+  consultarFirma() {
+    return this.http.get<{ firmaPng: string } | null>(`${this.apiUrl}/firma`, { withCredentials: true });
+  }
+
+  guardarFirma(firmaPng: string) {
+    return this.http.put<void>(`${this.apiUrl}/firma`, { firmaPng }, { withCredentials: true });
   }
 
   confirmRegistration(token: string) {

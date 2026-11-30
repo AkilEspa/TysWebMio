@@ -25,10 +25,24 @@ public interface AlquilerDao extends JpaRepository<Alquiler, Long> {
     long countByEstacionDestinoAndHoraFinIsNull(Feature station);
 
     @Query("""
+            select count(a) from Alquiler a where a.horaFin is null
+            and (a.estacionDestino = :station or (a.estacionOrigen = :station and a.simulacionIniciada = false))
+            """)
+    long countReservedSlots(Feature station);
+
+    @Query("""
             select a.estacionDestino.id as estacionId, count(a) as ocupadas from Alquiler a
             where a.estacionDestino.municipio = :municipio and a.horaFin is null group by a.estacionDestino.id
             """)
     List<VehiculoDao.OcupacionEstacion> countDestinationReservations(Municipio municipio);
+
+    @Query("""
+            select a.estacionOrigen.id as estacionId, count(a) as ocupadas from Alquiler a
+            where a.estacionOrigen.municipio = :municipio and a.horaFin is null
+              and a.simulacionIniciada = false and a.estacionOrigen <> a.estacionDestino
+            group by a.estacionOrigen.id
+            """)
+    List<VehiculoDao.OcupacionEstacion> countPendingOriginReservations(Municipio municipio);
 
     @Query("""
             select a from Alquiler a join fetch a.vehiculo

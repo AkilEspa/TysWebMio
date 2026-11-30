@@ -6,12 +6,14 @@ import { FormsModule } from '@angular/forms';
 import { EMPTY, catchError, exhaustMap, filter, firstValueFrom, interval } from 'rxjs';
 import { RentalAccessComponent } from '../rental-access/rental-access';
 import { RentalAccess } from '../services/payments';
-import { CreateRentalRequest, Position, Rental, RentalsService, StationAvailability } from '../services/rentals';
+import { CreateRentalRequest, DevicePosition, Position, Rental, RentalsService, StationAvailability } from '../services/rentals';
+import { browserPosition, readTestPosition } from './device-location';
+import { RentalStationMap } from './rental-station-map';
 
 @Component({
   selector: 'app-rentals',
   standalone: true,
-  imports: [FormsModule, DatePipe, DecimalPipe, RentalAccessComponent],
+  imports: [FormsModule, DatePipe, DecimalPipe, RentalAccessComponent, RentalStationMap],
   templateUrl: './rentals.html',
   styleUrl: './rentals.scss',
 })
@@ -25,9 +27,17 @@ export class RentalsComponent implements OnInit {
   readonly access = signal<RentalAccess | null>(null);
   readonly locating = signal(false);
   readonly renting = signal(false);
+  readonly devicePosition = signal<DevicePosition | null>(null);
+  readonly mapPosition = signal<DevicePosition | null>(null);
   readonly availability = signal<StationAvailability | null>(null);
+  readonly fueraDeLaEstacion = computed(() => {
+    const result = this.availability();
+    return !!result?.estacion && result.estacion.distanciaMetros > (result.radioAlquilerMetros ?? 75);
+  });
   readonly rentals = signal<Rental[] | null>(null);
-  readonly activeRental = computed(() => this.rentals()?.find((rental) => rental.state !== 'ENDED'));
+  readonly activeRental = computed(() => this.rentals()?.find(
+    (rental) => rental.state === 'START_PENDING' || rental.state === 'IN_PROGRESS',
+  ));
   readonly rentalError = signal('');
   readonly historyError = signal('');
   readonly pendingAttempt = signal<CreateRentalRequest | null>(null);
@@ -48,21 +58,27 @@ export class RentalsComponent implements OnInit {
   async searchStation(): Promise<void> {
     this.rentalError.set('');
     this.availability.set(null);
+    this.devicePosition.set(null);
+    this.mapPosition.set(null);
     this.position = undefined;
-    const test = this.useTestCoordinates ? this.readTestPosition() : undefined;
+    const test = this.useTestCoordinates ? readTestPosition(this.latitude, this.longitude) : undefined;
     if (this.useTestCoordinates && !test) {
       this.rentalError.set('Introduce una latitud entre −90 y 90 y una longitud entre −180 y 180.');
       return;
     }
     this.locating.set(true);
     try {
-      const current = await this.browserPosition().catch(() => null);
-      this.position = test ?? current ?? undefined;
-      if (!this.position) {
-        this.rentalError.set('No se pudo obtener la ubicación. Revisa el permiso de geolocalización del navegador.');
+      const location = await browserPosition();
+      if (typeof location === 'string') {
+        this.rentalError.set(location);
         return;
       }
-      this.availability.set(await firstValueFrom(this.rentalsService.getAvailableVehicles(this.position)));
+      this.devicePosition.set(location);
+      const { latitud, longitud } = location;
+      const position = test ?? { latitud, longitud };
+      this.position = position;
+      this.mapPosition.set(test ? { ...test, accuracyMetres: 0 } : location);
+      this.availability.set(await firstValueFrom(this.rentalsService.getAvailableVehicles(position)));
     } catch (error) {
       this.rentalError.set(this.readError(error, 'No se pudo consultar la estación.'));
     } finally {
@@ -72,7 +88,8 @@ export class RentalsComponent implements OnInit {
 
   async rent(vehicleId: number): Promise<void> {
     const station = this.availability()?.estacion;
-    if (!this.access()?.paid || this.renting() || this.activeRental() || this.pendingAttempt() || !station || !this.position) return;
+    if (!this.access()?.paid || this.renting() || this.activeRental() || this.pendingAttempt()
+      || !station || !this.position || this.fueraDeLaEstacion()) return;
     this.pendingAttempt.set({ ...this.position, requestId: crypto.randomUUID(), vehicleId, estacionId: station.id });
     await this.retryRental();
   }
@@ -87,6 +104,9 @@ export class RentalsComponent implements OnInit {
       this.pendingAttempt.set(null);
       this.availability.set(null);
       this.rentals.update((rentals) => [rental, ...(rentals ?? []).filter((previous) => previous.id !== rental.id)]);
+      if (rental.state === 'CANCELLED') {
+        this.rentalError.set('La ruta no pudo iniciarse. La bicicleta sigue en la estación.');
+      }
     } catch (error) {
       if (error instanceof HttpErrorResponse && error.status >= 400 && error.status < 500 && error.status !== 429) {
         this.pendingAttempt.set(null);
@@ -107,28 +127,6 @@ export class RentalsComponent implements OnInit {
     } catch (error) {
       this.historyError.set(this.readError(error, 'No se pudo cargar tu historial de alquileres.'));
     }
-  }
-
-  private browserPosition(): Promise<Position> {
-    return new Promise((resolve, reject) => {
-      if (!navigator.geolocation) {
-        reject(new Error('Geolocation unavailable'));
-        return;
-      }
-      navigator.geolocation.getCurrentPosition(
-        ({ coords }) => resolve({ latitud: coords.latitude, longitud: coords.longitude }),
-        reject,
-        { enableHighAccuracy: true, maximumAge: 0, timeout: 8000 },
-      );
-    });
-  }
-
-  private readTestPosition(): Position | undefined {
-    const latitud = this.latitude;
-    const longitud = this.longitude;
-    if (latitud === null || longitud === null || !Number.isFinite(latitud) || !Number.isFinite(longitud)
-      || Math.abs(latitud) > 90 || Math.abs(longitud) > 180) return;
-    return { latitud, longitud };
   }
 
   private readError(error: unknown, fallback: string): string {

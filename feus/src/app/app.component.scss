@@ -59,6 +59,7 @@
 
 .auth-tabs {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 10px;
   padding: 20px;
@@ -70,6 +71,7 @@
   border-radius: 9px;
   color: #66766f;
   text-decoration: none;
+  text-align: center;
 }
 
 .auth-tabs a.active {
@@ -116,4 +118,8 @@ footer {
   .site-header {
     padding: 18px;
   }
+
+  .auth-tabs { padding: 10px 14px; }
+  .auth-tabs a { flex: 1 1 120px; align-content: center; min-height: 44px; }
+  .notice, .loading { margin-inline: 16px; overflow-wrap: anywhere; }
 }

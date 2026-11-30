@@ -2,6 +2,7 @@ package edu.uclm.esi.tysweb.beusu.http;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.Base64;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
@@ -24,6 +25,8 @@ import org.springframework.web.server.ResponseStatusException;
 import jakarta.servlet.http.HttpServletResponse;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import edu.uclm.esi.tysweb.beusu.dto.LoginRequest;
 import edu.uclm.esi.tysweb.beusu.dto.CitizenRegistrationRequest;
 import edu.uclm.esi.tysweb.beusu.dto.LoginResponse;
@@ -45,6 +48,7 @@ import edu.uclm.esi.tysweb.beusu.service.UsersService;
         },
         allowCredentials = "true")
 public class Usercontroller {
+    public record FirmaPng(@NotBlank @Size(max = 131072) String firmaPng) {}
     private final UsersService usersService;
     private final AccountLinks accountLinks;
     private final PasswordRecoveryService passwordRecovery;
@@ -154,6 +158,24 @@ public class Usercontroller {
         return ResponseEntity.noContent()
                 .header(HttpHeaders.SET_COOKIE, this.expiredSessionCookie().toString())
                 .build();
+    }
+
+    @GetMapping("/firma")
+    public ResponseEntity<FirmaPng> consultarFirma(
+            @CookieValue(name = "sessionToken", required = false) String cookieToken,
+            @RequestHeader(name = "X-Session-Token", required = false) String headerToken) {
+        return this.usersService.consultarFirma(headerToken != null ? headerToken : cookieToken)
+                .map(png -> ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                        .body(new FirmaPng(Base64.getEncoder().encodeToString(png))))
+                .orElseGet(() -> ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build());
+    }
+
+    @PutMapping("/firma")
+    public ResponseEntity<Void> guardarFirma(@Valid @RequestBody FirmaPng firma,
+            @CookieValue(name = "sessionToken", required = false) String cookieToken,
+            @RequestHeader(name = "X-Session-Token", required = false) String headerToken) {
+        this.usersService.firmarCuentaExistente(headerToken != null ? headerToken : cookieToken, firma.firmaPng());
+        return ResponseEntity.noContent().build();
     }
 
     private LoginResponse setSessionCookie(LoginResponse login, HttpServletResponse response) {

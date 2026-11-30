@@ -1,0 +1,46 @@
+figure {
+  margin: 16px 0 0;
+}
+
+.map {
+  height: clamp(250px, 48vh, 380px);
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid #cbd9d1;
+  border-radius: 12px;
+}
+
+figcaption {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.legend, .map-credits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.origin { background: #2463a6; }
+.station { background: #18724e; }
+
+figcaption p { margin: 0; }
+
+.map-credits {
+  font-size: .8125rem;
+}
+
+.map-credits a { color: #315b4b; }

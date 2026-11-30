@@ -19,6 +19,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.task.SyncTaskExecutor;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -88,6 +89,8 @@ public class TestRegister {
 
     @Autowired
     private MockMvc server;
+    @Autowired
+    private JdbcTemplate jdbc;
     @Autowired 
     private UserDao userDao;
 
@@ -99,6 +102,41 @@ public class TestRegister {
 
     @MockitoBean
     private PaymentService payments;
+
+    @Test
+    void guardaLosMetadatosDeUnaPeticionSinCuerpo() throws Exception {
+        this.server.perform(get("/users/validateSession")
+                .header("X-Session-Token", "sesion-invalida"))
+                .andExpect(status().isUnauthorized());
+
+        var registro = this.jdbc.queryForMap(
+                "SELECT * FROM registro_operaciones WHERE recurso = ? ORDER BY id DESC LIMIT 1",
+                "/users/validateSession");
+        assertEquals(6, registro.size());
+        assertNotNull(registro.get("id"));
+        assertNotNull(registro.get("fecha"));
+        assertEquals("GET", registro.get("metodo"));
+        assertEquals("/users/validateSession", registro.get("recurso"));
+        assertNull(registro.get("body"));
+        assertEquals(401, registro.get("estado"));
+    }
+
+    @Test
+    void guardaElCuerpoDelLoginConLasCredencialesRedactadas() throws Exception {
+        this.server.perform(post("/users/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email":"auditoria@example.com","password":"privada-para-la-prueba","code":"123456"}
+                        """))
+                .andExpect(status().isUnauthorized());
+
+        String body = this.jdbc.queryForObject(
+                "SELECT body FROM registro_operaciones WHERE recurso = ? ORDER BY id DESC LIMIT 1",
+                String.class, "/users/login");
+        assertEquals(
+                "{\"email\":\"auditoria@example.com\",\"password\":\"[REDACTADO]\",\"code\":\"[REDACTADO]\"}",
+                body);
+    }
 
     @Test
     void activaElAlquilerSoloDespuesDeVerificarLaCuotaUnaVez() throws Exception {

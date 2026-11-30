@@ -1,0 +1,37 @@
+<figure>
+  <div #mapContainer class="map" role="region" aria-label="Mapa de tu ubicación y la estación de recarga"></div>
+  <figcaption>
+    <div class="legend">
+      <span><i class="origin" aria-hidden="true"></i> Tu ubicación
+        @if (location.accuracyMetres > 0) { · precisión ±{{ location.accuracyMetres | number:'1.0-0' }} m }
+      </span>
+      @if (station) {
+        <span><i class="station" aria-hidden="true"></i> Estación</span>
+      }
+    </div>
+    @if (directions(); as result) {
+      <p role="status">
+        @if (result.state === 'ready') {
+          A pie ·
+          @if (result.distance < 1000) {
+            {{ result.distance | number:'1.0-0' }} m
+          } @else {
+            {{ result.distance / 1000 | number:'1.1-1' }} km
+          }
+          · {{ result.minutes }} min aprox.
+        } @else if (result.state === 'loading') {
+          Calculando la ruta a pie…
+        } @else if (result.state === 'arrived') {
+          Tu ubicación coincide con la estación.
+        } @else {
+          No se encontró una ruta a pie entre tu ubicación y la estación.
+        }
+      </p>
+    }
+    @if (station) {
+      <div class="map-credits">
+        <a href="https://www.scne.es/productos.html#CartoCiudad" target="_blank" rel="noopener">Ruta a pie por CartoCiudad · IGN · CC BY 4.0</a>
+      </div>
+    }
+  </figcaption>
+</figure>

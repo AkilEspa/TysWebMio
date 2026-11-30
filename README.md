@@ -15,6 +15,11 @@ local del IDE. Para usar correo en `beusu`, configura `MAIL_USERNAME`,
 `MAIL_PASSWORD` y, si el remitente es distinto del usuario, `MAIL_FROM`. El pago
 requiere `STRIPE_SECRET_KEY`.
 
+Los tres backends también admiten `.tysweb-local.properties` en la raíz
+del repositorio al ejecutarlos desde la raíz o desde el directorio del módulo.
+El archivo local está excluido de Git. Cada entrada usa el nombre de la variable
+de entorno correspondiente, como `USERS_DB_PASSWORD=<valor>`.
+
 ## Errores HTTP y auditoría
 
 `beusu` y `bealquileres` devuelven los errores de la API como
@@ -26,12 +31,29 @@ y un 410 cubre un recurso temporal que ha caducado. Spring conserva el 405
 para los métodos no admitidos y el 415 para tipos de contenido no compatibles.
 Un 500 se reserva para fallos internos y devuelve un mensaje genérico.
 
-Cada petición se registra en `logs/beusu-audit.log` o
-`logs/bealquileres-audit.log`, desde el directorio de trabajo del proceso.
-Cada línea incluye la fecha UTC, el método HTTP, la plantilla de ruta y el
-estado final. Para peticiones sin ruta resuelta se usa `sin-ruta`. Los archivos
-rotan a diario. En cada proceso puedes ajustar `APP_AUDIT_LOG_FILE` y
-`APP_AUDIT_HISTORY_DAYS` (30 días por defecto).
+El filtro `LogInterceptor` de cada backend recoge los datos de las peticiones
+HTTP al finalizar, incluidas las rechazadas y las asíncronas. `LogService`
+escribe el log de auditoría y guarda la entidad `RegistroOperacion` a través
+de `RegistroOperacionDao`. Hibernate crea la tabla `registro_operaciones` en
+la base de datos de cada servicio. Cada fila guarda su `id`, la fecha de
+recepción en UTC, el método, la plantilla de ruta (`recurso`, o `sin-ruta`
+si falta), el cuerpo de la petición (`body`) y el código HTTP final
+(`estado`). Los scripts de inicio de MySQL eliminan las columnas antiguas
+de auditoría cuando existen.
+
+`body` conserva solo los campos operativos reconocidos del JSON que lee la
+aplicación. Las credenciales, las firmas, los datos personales, las coordenadas
+y el texto libre reconocido se redactan. Se omiten las claves desconocidas.
+Los cuerpos JSON no válidos o superiores a 8 KiB se indican
+con un marcador. El campo queda en `NULL` cuando no se lee un cuerpo JSON.
+Los archivos de auditoría contienen los metadatos de la petición y el
+identificador que el cliente HTTP de `bealquileres` transmite a `beusu`
+en `X-Correlation-Id`.
+
+Los archivos `logs/beusu-audit.log` y `logs/bealquileres-audit.log` se siguen
+escribiendo desde el directorio de trabajo de cada proceso, también si falla
+la escritura en la base de datos. Rotan a diario. En cada proceso puedes
+ajustar `APP_AUDIT_LOG_FILE` y `APP_AUDIT_HISTORY_DAYS` (30 días por defecto).
 
 ## Servicios externos
 
@@ -83,6 +105,10 @@ debe verificar cuáles eran ciudadanas antes de reclasificarlas. Para una cuenta
 verificada, establece `account_role` a `CITIZEN` y pon a nulo `municipio`,
 `latitud`, `longitud`, `session_token` y `hora_session_token`. Aplica el cambio
 solo a la fila correspondiente.
+
+El mismo script amplía la columna de firmas a `MEDIUMBLOB` si la instalación
+anterior usaba un tipo más pequeño. La migración conserva las firmas guardadas
+y se aplica al reiniciar `beusu` con la inicialización SQL activada.
 
 ## Municipios y estaciones
 
@@ -147,8 +173,11 @@ esta función aparecen sin estación hasta que se ubiquen.
 
 ## Alquiler ciudadano
 
-En `feus`, el registro ciudadano solicita el nombre, apellidos, correo y
-contraseña. El enlace de correo abre el pago de la cuota única de alta de
+En `feus`, el registro ciudadano solicita el nombre, apellidos, correo,
+contraseña y la firma dibujada con el dedo o el ratón. `beusu` valida el PNG
+y lo guarda en MySQL. La firma aparece al iniciar sesión y solo puede
+consultarla su titular. Las cuentas anteriores pueden añadirla desde el
+portal. El enlace de correo abre el pago de la cuota única de alta de
 **100 €**. `beusu` activa la cuenta tras comprobar el pago en Stripe.
 Las cuentas ciudadanas que ya estaban activas pueden completar la cuota
 desde el menú. Configura `STRIPE_SECRET_KEY` en `beusu`
@@ -157,12 +186,21 @@ Para pruebas, ambas deben pertenecer al mismo entorno de prueba de Stripe.
 La cuota se guarda en la cuenta tras verificar el pago y habilita el alquiler
 en todos los municipios.
 
-**Buscar estación cercana** solicita la ubicación al navegador y muestra las
-bicicletas disponibles en la estación de recarga más próxima dentro de 75 m
-(`RENTAL_STATION_RADIUS_METERS` en `bealquileres`). Con **Usar coordenadas de
-prueba** se pueden introducir la latitud y la longitud de una estación
-existente. La pantalla muestra la batería de cada bicicleta. Retirar una
-bicicleta libera su plaza y abre un alquiler para esa cuenta.
+**Buscar estación cercana** obtiene la ubicación del dispositivo y busca la
+estación de recarga más próxima. En esa estación se muestran las bicicletas
+disponibles y su batería. Con **Usar coordenadas de prueba** puedes sustituir
+las coordenadas después de obtener la ubicación. Para retirar una bicicleta,
+debes estar a un máximo de 75 metros de la estación
+(`RENTAL_STATION_RADIUS_METRES`). Retirar la bicicleta abre un alquiler
+para esa cuenta.
+
+En **Estaciones del municipio** puedes consultar todas las estaciones del
+término municipal en el que se encuentra la posición, incluidas las vacías.
+`bealquileres` consulta los límites municipales del IGN mediante
+`MUNICIPAL_BOUNDARIES_URL`. Selecciona una
+para ver la ruta a pie. `bealquileres` obtiene el trazado y la distancia
+de CartoCiudad con `vehicle=WALK`. En modo de prueba, el mapa y la ruta usan
+las mismas coordenadas de prueba que la búsqueda.
 
 Configura el mismo valor secreto de `SIMULATION_SERVICE_KEY` en `bealquileres`
 y `simulador`. El simulador previsto en local usa el puerto 8082
@@ -179,9 +217,13 @@ que ya tenían. Los alquileres nuevos permanecen abiertos hasta la devolución.
 
 `bealquileres` reserva una plaza en la estación de destino al abrir el
 alquiler. Busca la estación más cercana con plaza disponible en el mismo
-municipio. Si el viaje vuelve a la estación de origen, CartoCiudad calcula
-el recorrido pasando por otro punto de interés verificado del municipio.
-Las plazas reservadas cuentan para el aforo de las operaciones municipales.
+municipio. Si hay una tercera estación con coordenadas distintas, selecciona
+una al azar y la guarda con el alquiler. El simulador pide a CartoCiudad un
+tramo hasta la estación intermedia y otro hasta el destino. Si el viaje
+regresa al origen y no hay otra estación, pasa por un punto de interés del
+municipio. Las plazas reservadas cuentan para el aforo de las operaciones
+municipales. El inicio de la simulación admite hasta 15 segundos de espera
+por defecto (`SIMULATOR_START_READ_TIMEOUT` en `bealquileres`).
 
 La bicicleta consume el equivalente al 100 % cada **50 km** recorridos,
 con un mínimo del 0 %. A 0 % el trayecto continúa sin asistencia. En la
@@ -197,6 +239,12 @@ en una transacción. Repetirla conserva el resultado. Si se pierde el proceso
 del simulador, `bealquileres` reenvía los viajes abiertos cada 30 segundos
 (`RENTAL_SIMULATION_RETRY`) con la última distancia y batería guardadas.
 Al recuperarse, el simulador vuelve a solicitar el trazado a CartoCiudad.
+
+Durante la preparación del viaje, también se reserva la plaza de origen.
+Si el simulador rechaza de forma definitiva el inicio con un 422,
+`bealquileres` deja la bicicleta en origen y cierra el intento como
+cancelado. Los fallos de conexión conservan el alquiler pendiente para
+reintentar con el mismo identificador.
 
 En **Gestionar tráfico**, `feayto2` abre `/ws` en `bealquileres` usando la
 cookie de sesión. `bealquileres` obtiene el municipio de esa sesión y publica

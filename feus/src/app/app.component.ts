@@ -4,11 +4,12 @@ import { AsyncPipe } from '@angular/common';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { filter, finalize } from 'rxjs';
 import { Usuario } from './services/usuario';
+import { FirmaCuenta } from './firma/firma-cuenta';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [AsyncPipe, RouterOutlet, RouterLink, RouterLinkActive],
+  imports: [AsyncPipe, RouterOutlet, RouterLink, RouterLinkActive, FirmaCuenta],
   templateUrl: './app.component.html',
   styleUrl: './app.component.scss',
 })

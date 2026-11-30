@@ -5,12 +5,10 @@
 }
 
 html {
-  min-width: 320px;
   background: #f3f7fb;
 }
 
 body {
-  min-width: 320px;
   min-height: 100vh;
   margin: 0;
   color: #26364b;
@@ -78,6 +76,11 @@ input:focus-visible {
   font: inherit;
   font-size: .92rem;
   transition: border-color .18s, box-shadow .18s, background .18s;
+}
+
+@media (max-width: 600px) {
+  .form-group input { font-size: 1rem; }
+  .success-message, .error-message { overflow-wrap: anywhere; }
 }
 
 .form-group input::placeholder {

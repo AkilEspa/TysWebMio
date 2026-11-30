@@ -24,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayDeque;
@@ -35,6 +36,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
@@ -46,6 +48,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.client.ClientHttpRequestFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.http.client.MockClientHttpRequest;
 import org.springframework.mock.http.client.MockClientHttpResponse;
 import org.springframework.test.context.bean.override.convention.TestBean;
@@ -71,6 +74,7 @@ import edu.uclm.esi.tysweb.bealquileres.model.Municipio;
 import edu.uclm.esi.tysweb.bealquileres.model.Vehiculo;
 import edu.uclm.esi.tysweb.bealquileres.services.VehiculoService;
 import edu.uclm.esi.tysweb.bealquileres.http.AlquilerController.CrearAlquilerRequest;
+import edu.uclm.esi.tysweb.bealquileres.http.LogInterceptor;
 import edu.uclm.esi.tysweb.bealquileres.services.AlquilerService;
 import edu.uclm.esi.tysweb.bealquileres.services.SimuladorClient;
 import edu.uclm.esi.tysweb.bealquileres.ws.WS;
@@ -90,7 +94,8 @@ import tools.jackson.databind.ObjectMapper;
 @AutoConfigureMockMvc
 class BealquileresApplicationTests {
 
-	private static final RestClient.Builder USERS = RestClient.builder().baseUrl("http://beusu");
+	private static final RestClient.Builder USERS = new ExternalHttpConfiguration()
+			.usersClient("http://beusu", Duration.ofSeconds(1), Duration.ofSeconds(1)).mutate();
 	private static final MockRestServiceServer USERS_SERVER = MockRestServiceServer.bindTo(USERS).build();
 	private static final Queue<IdeePage> IDEE = new ArrayDeque<>();
 
@@ -101,6 +106,9 @@ class BealquileresApplicationTests {
 
 	@TestBean
 	private ClientHttpRequestFactory ideeRequestFactory;
+
+	@TestBean
+	private ClientHttpRequestFactory externalRequestFactory;
 
 	static RestClient usersClient() {
 		return USERS.build();
@@ -121,8 +129,28 @@ class BealquileresApplicationTests {
 		};
 	}
 
+	static ClientHttpRequestFactory externalRequestFactory() {
+		return (uri, method) -> {
+			assertEquals("www.cartociudad.es", uri.getHost());
+			assertEquals("/services/api/route", uri.getPath());
+			assertTrue(uri.getQuery().contains("orig=39.0,-4.0"));
+			assertTrue(uri.getQuery().contains("dest=39.001,-4.002"));
+			assertTrue(uri.getQuery().contains("vehicle=WALK"));
+			var response = new MockClientHttpResponse("""
+				{"found":"true","distance":"240.5","geom":"_e`mF~flWwBfEoAfE","time":"28860"}
+				""".getBytes(StandardCharsets.UTF_8), HttpStatus.OK);
+			response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+			var request = new MockClientHttpRequest(method, uri);
+			request.setResponse(response);
+			return request;
+		};
+	}
+
 	@Autowired
 	private MockMvc mvc;
+
+	@Autowired
+	private JdbcTemplate jdbc;
 
 	@Autowired
 	private MunicipioDao municipioDao;
@@ -251,10 +279,25 @@ class BealquileresApplicationTests {
 	}
 
 	@Test
+	void consultaLaRutaAPieEnCartoCiudadParaLaEstacionSeleccionada() throws Exception {
+		var town = this.saveMunicipality("Municipio de ruta a pie", true);
+		var station = this.fleetStation(town, "Estación", 3, 39.001, -4.002);
+		this.expectSession("""
+			{"nombre":"Ana","email":"ana-ruta@example.com","role":"CITIZEN"}
+			""");
+		this.mvc.perform(get("/api/alquileres/ruta-a-pie").header("X-Session-Token", "sesion-de-prueba")
+				.param("latitud", "39").param("longitud", "-4").param("estacionId", station.getId()))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.distanciaMetros").value(240.5))
+				.andExpect(jsonPath("$.trazado").value("_e`mF~flWwBfEoAfE"));
+		USERS_SERVER.verify();
+	}
+
+	@Test
 	void consultaLaEstacionCercanaYExigeLaCuotaDeLaSesion() throws Exception {
 		var town = this.saveMunicipality("Municipio de prueba de alquiler", true);
 		var origin = this.fleetStation(town, "Origen", 3, 38.762, -3.384);
 		var destination = this.fleetStation(town, "Destino", 3, 38.765, -3.384);
+		var emptyStation = this.fleetStation(town, "Sin bicicletas", 3, 38.7589, -3.384);
 		var selected = this.stationedBike(town, origin, 53);
 		var inactive = this.stationedBike(town, origin, 0);
 		inactive.setActivo(false);
@@ -267,9 +310,26 @@ class BealquileresApplicationTests {
 		this.mvc.perform(get("/api/alquileres/disponibles").header("X-Session-Token", "sesion-de-prueba")
 				.param("latitud", "38.762").param("longitud", "-3.384"))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.estacion.id").value(origin.getId()))
+				.andExpect(jsonPath("$.estacion.distanciaMetros").value(0.0))
+				.andExpect(jsonPath("$.estacion.latitud").value(38.762))
+				.andExpect(jsonPath("$.estacion.longitud").value(-3.384))
 				.andExpect(jsonPath("$.bicicletas.length()").value(1))
 				.andExpect(jsonPath("$.bicicletas[0].id").value(selected.getId()))
 				.andExpect(jsonPath("$.bicicletas[0].bateria").value(53));
+
+		this.expectSession("""
+			{"nombre":"Ana","email":"ana-alquiler@example.com","role":"CITIZEN"}
+			""");
+		this.mvc.perform(get("/api/alquileres/disponibles").header("X-Session-Token", "sesion-de-prueba")
+				.param("latitud", "38.7596").param("longitud", "-3.384"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.estacion.id").value(emptyStation.getId()))
+				.andExpect(jsonPath("$.bicicletas.length()").value(0));
+
+		this.expectSession("""
+			{"nombre":"Ana","email":"ana-alquiler@example.com","role":"CITIZEN"}
+			""");
+		this.mvc.perform(get("/api/alquileres/disponibles").header("X-Session-Token", "sesion-de-prueba"))
+				.andExpect(status().isBadRequest());
 
 		String body = """
 			{"requestId":"%s","vehicleId":%d,"estacionId":"%s","latitud":38.762,"longitud":-3.384}
@@ -288,6 +348,8 @@ class BealquileresApplicationTests {
 				.contentType(MediaType.APPLICATION_JSON).content(body))
 				.andExpect(status().isCreated()).andExpect(jsonPath("$.state").value("IN_PROGRESS"))
 				.andExpect(jsonPath("$.destino").value("Destino"));
+		verify(this.simulator).startRental(any(), argThat(plan -> plan.waypointStationId().equals(emptyStation.getId())
+				&& plan.destinationStationId().equals(destination.getId())));
 		assertEquals(1, this.vehiculoDao.countByEstacion(origin));
 		USERS_SERVER.verify();
 	}
@@ -317,6 +379,8 @@ class BealquileresApplicationTests {
 	void conservaLaReservaSiFallaElSimuladorYRepiteLaMismaSolicitud() {
 		var town = this.saveMunicipality("Moral de Calatrava", true);
 		var station = this.fleetStation(town, "Centro", 1, 39.070, -3.613);
+		var destination = this.fleetStation(town, "Destino", 2, 39.071, -3.613);
+		var waypoint = this.fleetStation(town, "Intermedia", 2, 39.073, -3.613);
 		var bike = this.stationedBike(town, station, 70);
 		var request = this.rentalRequest(bike, station);
 		doThrow(new ResourceAccessException("Servicio no disponible")).doNothing()
@@ -325,7 +389,8 @@ class BealquileresApplicationTests {
 		var rental = this.alquileres.crearAlquiler("retry@example.com", true, request);
 		assertEquals("START_PENDING", rental.state());
 		assertNull(rental.horaFin());
-		assertTrue(this.alquileres.disponibilidad(station.getLatitude(), station.getLongitude()).bicicletas().isEmpty());
+		assertFalse(this.alquileres.disponibilidad(station.getLatitude(), station.getLongitude()).bicicletas().stream()
+				.anyMatch(available -> available.id().equals(bike.getId())));
 
 		this.alquileres.reintentarSimulaciones();
 		var repeated = this.alquileres.crearAlquiler("retry@example.com", true, request);
@@ -335,7 +400,8 @@ class BealquileresApplicationTests {
 		verify(this.simulator, times(2))
 				.startRental(eq(rental.id()), argThat(plan ->
 						plan.vehicleId().equals(bike.getId()) && plan.originStationId().equals(station.getId())
-						&& plan.destinationStationId().equals(station.getId()) && plan.metres() == 0));
+						&& plan.destinationStationId().equals(destination.getId())
+						&& plan.waypointStationId().equals(waypoint.getId()) && plan.metres() == 0));
 
 		var returned = this.alquilerDao.findById(rental.id()).orElseThrow();
 		returned.registrarDevolucion(LocalDateTime.now());
@@ -435,12 +501,17 @@ class BealquileresApplicationTests {
 		this.municipalRequest(otro.getName(), put("/api/vehiculos/{id}/estado", stored.getId())
 				.contentType(MediaType.APPLICATION_JSON).content("{\"activo\":false}"))
 				.andExpect(status().isNotFound());
+		String payload = "{\"activo\":false,\"observacion\":\"  Pinchada  \"}";
 		this.municipalRequest(name, put("/api/vehiculos/{id}/estado", stored.getId())
-				.contentType(MediaType.APPLICATION_JSON).content("{\"activo\":false,\"observacion\":\"  Pinchada  \"}"))
+				.contentType(MediaType.APPLICATION_JSON).content(payload))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.activo").value(false))
 				.andExpect(jsonPath("$.observacion").value("Pinchada"))
 				.andExpect(jsonPath("$.estacionId").value(station.getId()));
+		String body = this.jdbc.queryForObject(
+				"SELECT body FROM registro_operaciones WHERE recurso = ? ORDER BY id DESC LIMIT 1",
+				String.class, "/api/vehiculos/{id}/estado");
+		assertEquals(this.json.readTree(payload), this.json.readTree(body));
 		assertEquals(1, this.vehiculoDao.countByEstacion(station));
 		assertFalse(this.vehiculoDao.findVehiculosAlquilables(LocalDateTime.now()).stream()
 				.anyMatch(vehicle -> List.of(stored.getId(), unplaced.getId()).contains(vehicle.getId())));
@@ -640,6 +711,35 @@ class BealquileresApplicationTests {
 	}
 
 	@Test
+	void propagaABeusuElIdentificadorDeLaPeticion() throws Exception {
+		USERS_SERVER.verify();
+		USERS_SERVER.reset();
+		var correlationSeen = new AtomicReference<String>();
+		USERS_SERVER.expect(requestTo("http://beusu/users/validateSession"))
+				.andExpect(request -> correlationSeen.set(request.getHeaders().getFirst("X-Correlation-Id")))
+				.andRespond(withSuccess("""
+						{"email":"auditoria@example.com","role":"CITIZEN","municipio":null}
+						""", MediaType.APPLICATION_JSON));
+
+		var operation = mvc.perform(get("/api/alquileres/mios")
+				.header("X-Session-Token", "sesion-de-prueba")
+				.header("X-Correlation-Id", "valor-del-frontend"))
+				.andExpect(status().isOk())
+				.andReturn();
+		USERS_SERVER.verify();
+
+		assertEquals(correlationSeen.get(), UUID.fromString(correlationSeen.get()).toString());
+		assertEquals(correlationSeen.get(), operation.getRequest().getAttribute(LogInterceptor.CORRELATION_ATTRIBUTE));
+		var registro = jdbc.queryForMap(
+				"SELECT * FROM registro_operaciones WHERE recurso = ? ORDER BY id DESC LIMIT 1",
+				"/api/alquileres/mios");
+		assertEquals(6, registro.size());
+		assertEquals("GET", registro.get("metodo"));
+		assertEquals("/api/alquileres/mios", registro.get("recurso"));
+		assertEquals(200, registro.get("estado"));
+	}
+
+	@Test
 	void devuelveYRegistraUnRechazoDeSesionSinDatosDeLaPeticion() throws Exception {
 		Logger audit = (Logger) LoggerFactory.getLogger("tysweb.audit");
 		var entries = new ListAppender<ILoggingEvent>();
@@ -656,8 +756,13 @@ class BealquileresApplicationTests {
 
 			assertEquals(1, entries.list.size());
 			String entry = entries.list.getFirst().getFormattedMessage();
-			assertTrue(entry.matches("fecha=\\S+ metodo=GET recurso=/api/municipios/getEstaciones/\\{municipio} estado=401"));
+			assertTrue(entry.matches("fecha=\\S+ metodo=GET recurso=/api/municipios/getEstaciones/\\{municipio} estado=401 correlacion=\\S+"));
 			assertFalse(entry.contains("valor-en-"));
+			var registro = jdbc.queryForMap(
+					"SELECT recurso, estado FROM registro_operaciones WHERE recurso = ? ORDER BY id DESC LIMIT 1",
+					"/api/municipios/getEstaciones/{municipio}");
+			assertEquals("/api/municipios/getEstaciones/{municipio}", registro.get("recurso"));
+			assertEquals(401, registro.get("estado"));
 		} finally {
 			audit.detachAppender(entries);
 			entries.stop();

@@ -7,6 +7,7 @@ import { RentalsComponent } from './rentals/rentals';
 import { Usuario } from './services/usuario';
 import { PasswordRecoveryComponent } from './password-recovery/password-recovery';
 import { RentalAccessComponent } from './rental-access/rental-access';
+import { MunicipalStationsComponent } from './rentals/municipal-stations';
 
 const authGuard: CanActivateFn = () => {
   const usuario = inject(Usuario);
@@ -32,5 +33,6 @@ export const routes: Routes = [
   { path: 'login', component: LoginComponent, canActivate: [guestGuard] },
   { path: 'registro', component: RegistroComponent, canActivate: [guestGuard] },
   { path: 'menu', component: RentalsComponent, canActivate: [authGuard] },
+  { path: 'estaciones', component: MunicipalStationsComponent, canActivate: [authGuard] },
   { path: '**', redirectTo: 'login' },
 ];

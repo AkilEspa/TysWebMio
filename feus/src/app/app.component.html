@@ -14,6 +14,12 @@
       <a routerLink="/login" routerLinkActive="active">Iniciar sesión</a>
       <a routerLink="/registro" routerLinkActive="active">Crear cuenta</a>
     </nav>
+  } @else if (session$ | async) {
+    <nav class="auth-tabs" aria-label="Servicio de alquiler">
+      <a routerLink="/menu" routerLinkActive="active">Alquilar bicicleta</a>
+      <a routerLink="/estaciones" routerLinkActive="active">Estaciones del municipio</a>
+    </nav>
+    <app-firma-cuenta />
   }
 
   @if (isConfirming) {

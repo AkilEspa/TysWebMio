@@ -87,12 +87,22 @@ public class SimuladorService {
             throw invalidStations();
         }
 
-        List<Instruction> route;
-        if (origin.getLatitude().equals(destination.getLatitude()) && origin.getLongitude().equals(destination.getLongitude())) {
-            Feature waypoint = this.featureDao.findWaypoints(origin.getMunicipio().getId(), origin.getLatitude(),
+        Feature waypoint = null;
+        if (request.waypointStationId() != null) {
+            waypoint = this.featureDao.findById(request.waypointStationId()).orElseThrow(SimuladorService::invalidStations);
+            if (waypoint.getMunicipio() == null || !origin.getMunicipio().getId().equals(waypoint.getMunicipio().getId())
+                    || !hasCoordinates(waypoint) || sameCoordinates(origin, waypoint) || sameCoordinates(destination, waypoint)) {
+                throw invalidStations();
+            }
+        } else if (sameCoordinates(origin, destination)) {
+            waypoint = this.featureDao.findWaypoints(origin.getMunicipio().getId(), origin.getLatitude(),
                     origin.getLongitude(), PageRequest.of(0, 1)).stream().findFirst()
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT,
                             "Se necesita otro punto de interés para simular una ruta circular."));
+        }
+
+        List<Instruction> route;
+        if (waypoint != null) {
             route = new ArrayList<>(this.getInstructions(origin, waypoint));
             route.addAll(this.getInstructions(waypoint, destination));
         } else {
@@ -165,6 +175,10 @@ public class SimuladorService {
     private static boolean hasCoordinates(Feature point) {
         return point.getLatitude() != null && Double.isFinite(point.getLatitude())
                 && point.getLongitude() != null && Double.isFinite(point.getLongitude());
+    }
+
+    private static boolean sameCoordinates(Feature first, Feature second) {
+        return first.getLatitude().equals(second.getLatitude()) && first.getLongitude().equals(second.getLongitude());
     }
 
     private static ResponseStatusException invalidStations() {

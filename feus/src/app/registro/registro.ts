@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, inject, signal } from '@angular/core';
+import { Component, ViewChild, inject, signal } from '@angular/core';
 import {
   AbstractControl,
   FormBuilder,
@@ -10,17 +10,19 @@ import {
 } from '@angular/forms';
 import { TimeoutError, finalize, timeout } from 'rxjs';
 import { Usuario } from '../services/usuario';
+import { FirmaCanvas } from '../firma/firma-canvas';
 
 @Component({
   selector: 'app-registro',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
+  imports: [CommonModule, ReactiveFormsModule, FirmaCanvas],
   templateUrl: './registro.html',
   styleUrl: './registro.scss',
 })
 export class RegistroComponent {
   private readonly fb = inject(FormBuilder);
   private readonly usuario = inject(Usuario);
+  @ViewChild(FirmaCanvas) private firma?: FirmaCanvas;
 
   readonly form = this.fb.nonNullable.group({
     nombre: ['', Validators.required],
@@ -31,6 +33,7 @@ export class RegistroComponent {
       Validators.pattern(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/),
     ]],
     confirmPassword: ['', Validators.required],
+    firmaPng: ['', Validators.required],
   }, { validators: this.passwordMatchValidator });
 
   readonly isSubmitting = signal(false);
@@ -62,6 +65,7 @@ export class RegistroComponent {
         next: () => {
           this.successMessage.set('Revisa tu correo. Abre el enlace para abonar la cuota y activar tu cuenta.');
           this.form.reset();
+          this.firma?.clear();
         },
         error: (error: unknown) => {
           const message = error instanceof HttpErrorResponse ? error.error?.message ?? error.error?.detail : undefined;

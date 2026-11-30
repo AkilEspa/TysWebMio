@@ -59,11 +59,7 @@ class SimuladorApplicationTests {
 		this.municipios.save(town);
 		var station = this.point(town, 39.070);
 		var waypoint = this.point(town, 39.071);
-		when(this.carto.getRoute(anyDouble(), anyDouble(), anyDouble(), anyDouble())).thenAnswer(call -> {
-			var instruction = new Instruction(List.of(), "En ruta", List.of(call.getArgument(3), call.getArgument(2)),
-					"5 m", "", List.of(call.getArgument(1), call.getArgument(0)));
-			return new RouteResponse("5 m", "", "true", "", "", new InstructionsData(List.of(instruction)));
-		});
+		this.mockRoutes();
 		String trip = """
 			{"vehicleId":42,"originStationId":"%s","destinationStationId":"%s","battery":90,"metres":9}
 			""".formatted(station.getId(), station.getId());
@@ -88,6 +84,35 @@ class SimuladorApplicationTests {
 		assertEquals(1, bikes.size());
 		assertEquals("0042", bikes.getFirst().matricula());
 		verify(this.rentals, timeout(16_000).times(2)).informar(1, arrival, true);
+	}
+
+	@Test
+	void calculaLosDosTramosDeLaRutaPorLaEstacionIntermedia() throws Exception {
+		var town = new Municipio();
+		town.setName("Ciudad Real");
+		this.municipios.save(town);
+		var origin = this.point(town, 38.990);
+		var waypoint = this.point(town, 38.992);
+		var destination = this.point(town, 38.991);
+		this.mockRoutes();
+		String trip = """
+			{"vehicleId":43,"originStationId":"%s","waypointStationId":"%s","destinationStationId":"%s","battery":90,"metres":0}
+			""".formatted(origin.getId(), waypoint.getId(), destination.getId());
+
+		this.mvc.perform(post("/simulador/alquileres/2").header("X-Simulation-Service-Key", "test-key")
+				.contentType(MediaType.APPLICATION_JSON).content(trip)).andExpect(status().isNoContent());
+
+		verify(this.carto).getRoute(origin.getLatitude(), origin.getLongitude(), waypoint.getLatitude(), waypoint.getLongitude());
+		verify(this.carto).getRoute(waypoint.getLatitude(), waypoint.getLongitude(), destination.getLatitude(), destination.getLongitude());
+		verify(this.carto, times(2)).getRoute(anyDouble(), anyDouble(), anyDouble(), anyDouble());
+	}
+
+	private void mockRoutes() {
+		when(this.carto.getRoute(anyDouble(), anyDouble(), anyDouble(), anyDouble())).thenAnswer(call -> {
+			var instruction = new Instruction(List.of(), "En ruta", List.of(call.getArgument(3), call.getArgument(2)),
+					"5 m", "", List.of(call.getArgument(1), call.getArgument(0)));
+			return new RouteResponse("5 m", "", "true", "", "", new InstructionsData(List.of(instruction)));
+		});
 	}
 
 	private Feature point(Municipio town, double latitude) {

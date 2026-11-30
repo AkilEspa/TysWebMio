@@ -9,6 +9,12 @@
   border-radius: 14px;
 }
 
+@media (max-width: 420px) {
+  .rentals-page { padding-inline: 16px; }
+  .panel { padding: 14px; }
+  .history-list article { overflow-wrap: anywhere; }
+}
+
 h1, h2, h3, p {
   margin-top: 0;
 }
